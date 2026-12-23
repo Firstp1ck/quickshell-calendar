@@ -33,6 +33,7 @@ SCENES = {
     "week-event-focused": "app.show('week'); key(Qt.Key_Down); key(Qt.Key_Down)",
     "day": "app.show('day')",
     "day-all-day": "app.pick('2026-03-18'); app.show('day')",
+    "day-midnight": "app.show('day'); midnight()",
     "event": "open('Quarter planning')",
     "event-guests-notes": "open('Dinner with Lea')",
     "event-online-meeting": "open('Team meeting')",
@@ -61,7 +62,7 @@ Item {
     id: stage
     width: 860
     height: 640
-    App { id: app; active: true; anchors.fill: parent; clock: () => new Date(2026, 2, 10, 10, 20) }
+    App { id: app; active: true; anchors.fill: parent; clock: () => test.clockNow }
 
     TestCase {
         id: test
@@ -70,6 +71,7 @@ Item {
         readonly property var fixtures: (%(fixtures)s)
         readonly property string longTitle: "Preparation of the yearly meeting of all regional groups, including travel, rooms and catering for everybody"
         property var last: ({})
+        property var clockNow: new Date(2026, 2, 10, 10, 20)
 
         Connections {
             target: app
@@ -80,13 +82,15 @@ Item {
         }
         function status(changes) { app.receive(Object.assign({}, fixtures.push_status.push, changes)) }
         function start() {
+            clockNow = new Date(2026, 2, 10, 10, 20)
             app.disconnected()
             app.receive({})
+            app.tick()
             app.page = "calendar"
             app.view = "month"
             app.cursor = "2026-03-10"
-            app.message = ""
-            app.fromMonth = false
+            app.report("")
+            app.cameFrom = ""
             app.connected()
             status({})
             reply("hello")
@@ -101,7 +105,7 @@ Item {
             reply("accounts", {accounts: list, goa_problem: problem ?? null})
         }
         function range(events, coverage) {
-            app.askRange()
+            app.sendRange()
             app.receive({reply: last.range.id, ok: true, generation: last.range.generation, start: "2026-02-23", end: "2026-04-06",
                          coverage: coverage ?? {complete: true, loading: false, read_at: "2026-03-09T08:30"}, events: events})
         }
@@ -116,9 +120,19 @@ Item {
             const long = Object.assign({}, base, {key: "long", title: longTitle, start_time: "10:05", end_time: "17:30",
                 location: "Kongresshaus Zürich, Claridenstrasse 5, 8002 Zürich", organizer: "Regional office for events and communication",
                 notes: Array.from({length: 30}, (_, line) => "Line " + (line + 1) + " of <b>plain</b> notes").join("\\n")})
+            more.push(Object.assign({}, fixtures.range.reply.events.find(each => each.title === "Workshop with Bern"),
+                {key: "edited", start_date: "2026-03-10", end_date: "2026-03-10", start_time: "10:10", end_time: "12:00"}))
             range(more.concat(fixtures.range.reply.events, [long]))
         }
         function open(title) { app.openEvent(app.events.find(each => each.title === title)) }
+        function midnight() {
+            wait(20)
+            clockNow = new Date(2026, 2, 10, 23, 59)
+            app.tick()
+            findChild(app, "time").showWorkday()
+            clockNow = new Date(2026, 2, 11, 0, 0)
+            app.tick()
+        }
         function key(code) { wait(20); keyClick(code) }
         function scroll(y) { wait(20); findChild(app, "hours").contentY = y }
         function fail() { app.receive({reply: last.settings.id, ok: false, code: "database", message: "The calendar data was written by a newer version."}) }

@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "../quickshell/calendar"
+import "../quickshell/calendar/words.js" as Words
 
 Item {
     width: 648
@@ -41,6 +42,12 @@ Item {
             compare(part("fact-calendar").text, "Home  /  anna@example.com")
             verify(part("time").text.endsWith("19:00 – 22:00"))
             verify(!part("fact-where").visible)
+        }
+        function test_end_at_midnight_names_the_next_day() {
+            open("Dinner with Lea", {start_date: "2026-03-10", end_date: "2026-03-11", start_time: "22:00", end_time: "00:00"})
+            const next = Words.longDate("2026-03-11")
+            verify(part("time").text.endsWith(next + ", 00:00"), part("time").text)
+            verify(Words.spoken(view.event).includes(next))
         }
         function test_buttons_ask_the_owner() {
             open("Dinner with Lea")

@@ -153,6 +153,39 @@ Item {
                 compare(symbols.length, 1, title)
             }
         }
+        function crowd(count) {
+            const base = fixture.find(event => event.title === "Workshop with Bern")
+            grid.events = Array.from({length: count}, (_, index) => Object.assign({}, base, {key: "crowd" + index,
+                title: "Crowd " + index, start_date: "2026-03-10", end_date: "2026-03-10", start_time: "10:00", end_time: "12:00",
+                edit: index % 2 ? null : base.edit}))
+            wait(20)
+            return Array.from({length: count}, (_, index) => blocks("Crowd " + index)[0])
+        }
+        function test_narrow_blocks_keep_their_text_inside() {
+            for (let count = 1; count < 12; count++) {
+                for (const block of crowd(count)) {
+                    const mark = findChild(block, "mark")
+                    const label = findChild(block, "label")
+                    compare(mark.visible, !!block.event.edit)
+                    if (mark.visible) verify(mark.x + Math.max(mark.width, mark.contentWidth) <= block.width, count + " " + mark.contentWidth)
+                    if (label.visible) verify(label.x + label.width <= block.width, count + " label")
+                    if (!mark.visible && block.width >= 16) verify(label.visible && label.contentWidth > 0, count + " no label")
+                }
+            }
+        }
+        function test_tooltip_is_plain_text() {
+            grid.events = [Object.assign({}, fixture.find(event => event.title === "Interview"), {title: "<b>Bold</b> plan"})]
+            wait(20)
+            const block = blocks("<b>Bold</b> plan")[0]
+            compare(findChild(block, "tip"), null)
+            mouseMove(block, block.width / 2, block.height / 2)
+            tryVerify(() => findChild(block, "tip")?.visible, 3000)
+            const tip = findChild(block, "tip")
+            compare(tip.textFormat, Text.PlainText)
+            verify(tip.text.startsWith("<b>Bold</b> plan\n") && tip.text.includes(block.event.start_time))
+            mouseMove(grid, 1, 1)
+            tryVerify(() => !findChild(block, "tip"), 3000)
+        }
         function test_focus_survives_new_events() {
             grid.stepEvent(1)
             grid.stepEvent(1)

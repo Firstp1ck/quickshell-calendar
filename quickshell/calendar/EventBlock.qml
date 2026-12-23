@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import "words.js" as Words
@@ -41,32 +42,66 @@ AbstractButton {
             color: block.event.color
         }
     }
+    Loader {
+        active: block.hovered
+        sourceComponent: ToolTip {
+            id: tip
+            parent: block
+            visible: true
+            delay: 500
+            width: Math.min(implicitWidth, 360)
+            text: block.text + "\n" + Words.eventTime(block.event)
+            // The default one would show remote text as rich text.
+            contentItem: LabelText {
+                objectName: "tip"
+                text: tip.text
+                font.pixelSize: block.theme.small
+                wrapMode: Text.Wrap
+            }
+            background: Rectangle {
+                radius: block.theme.unit
+                color: block.theme.surface
+                border.color: block.theme.line
+            }
+        }
+    }
     contentItem: Item {
+        clip: !block.roomy
         LabelText {
             id: mark
+            objectName: "mark"
             visible: !!block.event.edit
-            x: block.theme.bar + 4
+            x: block.theme.bar + (block.roomy ? 4 : 1)
             y: 2
             height: block.theme.small + 3
             text: Words.EDITS[block.event.edit?.state]?.symbol ?? ""
-            font.pixelSize: block.theme.small
+            // A symbol is about as wide as its size, so a narrow block gets a smaller one.
+            font.pixelSize: Math.max(1, Math.min(block.theme.small, Math.floor(block.width - x - 1)))
+            elide: Text.ElideNone
             color: block.event.edit?.state === "failed" ? block.theme.error
                 : block.event.edit?.state === "conflict" ? block.theme.warning : block.theme.ink
         }
         LabelText {
             id: label
+            objectName: "label"
+            readonly property bool wraps: block.tall && block.lines > 1 && width >= block.theme.inset
             readonly property bool twoLines: block.tall && block.lines > 1 && block.roomy
-            x: mark.visible ? mark.x + mark.width + 4 : block.theme.bar + (block.roomy ? 4 : 2)
+            x: mark.visible ? mark.x + mark.width + (block.roomy ? 4 : 1) : block.theme.bar + (block.roomy ? 4 : 2)
             y: block.tall ? 2 : 0
             width: Math.max(0, parent.width - x - 2)
             height: block.tall ? Math.min(implicitHeight, parent.height - 4) : parent.height
-            visible: width >= block.theme.inset
+            visible: width >= ellipsis.width
             text: block.time && block.roomy && !twoLines ? block.time + " " + block.text : block.text
             font.pixelSize: block.theme.tiny
             font.strikeout: block.deleting
             color: block.deleting ? block.theme.muted : block.theme.ink
-            wrapMode: block.tall && block.lines > 1 ? Text.Wrap : Text.NoWrap
+            wrapMode: wraps ? Text.Wrap : Text.NoWrap
             maximumLineCount: block.roomy ? Math.max(1, block.lines - (twoLines ? 1 : 0)) : Math.min(3, block.lines)
+        }
+        TextMetrics {
+            id: ellipsis
+            font: label.font
+            text: "…"
         }
         LabelText {
             visible: label.twoLines

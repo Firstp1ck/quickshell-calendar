@@ -1,5 +1,4 @@
 .pragma library
-.import "layout.js" as Layout
 
 // Text about events. Dates follow the system locale, everything else is English.
 
@@ -43,7 +42,7 @@ function momentText(moment, today) {
 }
 
 function eventTime(event) {
-    const last = event.all_day ? event.end_date : Layout.lastDay(event)
+    const last = event.end_date
     if (event.all_day)
         return longDate(event.start_date) + (last === event.start_date ? "" : " – " + longDate(last)) + ", all day"
     if (last === event.start_date) return longDate(event.start_date) + ", " + event.start_time + " – " + event.end_time
