@@ -8,5 +8,6 @@
     "shown_version": null,
     "new_operation_id": "ffffffffffffffffffffffffffffffff"
   },
+  "pushes": [{"event": "changed", "what": ["accounts", "events"]}],
   "reply": {"reply": 21, "ok": true}
 }

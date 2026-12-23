@@ -48,5 +48,6 @@
       "edit": null
     }
   },
+  "pushes": [{"event": "changed", "what": ["accounts", "events"]}],
   "reply": {"reply": 18, "ok": true, "key": "c8b9e3db686c4b7283330a7b"}
 }

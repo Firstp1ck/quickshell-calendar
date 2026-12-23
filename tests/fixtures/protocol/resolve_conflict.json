@@ -8,5 +8,6 @@
     "shown_version": "\"workshop-2\"",
     "new_operation_id": null
   },
+  "pushes": [{"event": "changed", "what": ["accounts", "events"]}],
   "reply": {"reply": 20, "ok": true}
 }

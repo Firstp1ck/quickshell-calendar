@@ -42,7 +42,7 @@ A failed request answers `{"reply", "ok": false, "code", "message"}`. `message` 
 | `series_busy` | A whole-series edit and any other open edit of that series exclude each other. Two different single dates can both have an open edit. | 3 |
 | `series_view_only` | This series cannot be edited as a whole | 3 |
 | `repeat_fixed` | The repeat rule of an existing event cannot be changed | 3 |
-| `offline` | Loading a series needs a connection | 3 |
+| `offline` | The series could not be read from the provider. `message` says why, for example no connection or a missing sign-in. | 3 |
 | `changed_again` | What the window showed is out of date, and the request was not stored. For a conflict or an event, the next `range` or `accounts` reply has the new version. For a whole series, send `load_series` again. For the draft of a new event that was sent in the meantime, open the event from the next `range` reply; a new series is then shown as its dates. | 3 |
 | `missing_program` | A program is not installed; `message` names the package | 2a (`open_link`), 4 (`open_accounts`) |
 
@@ -160,7 +160,7 @@ Fields: `account`, `enabled`. Switching off removes the stored events and keeps 
 
 ### `sync` (wave 2a)
 
-No fields. Starts sending waiting edits (from wave 3 on) and reading. Reply: `started`, false when another read is already running. Progress arrives as `status` and `changed`.
+No fields. Sends the waiting edits and then reads. Reply: `started`, false when another read is already running. Progress arrives as `status` and `changed`.
 
 ### `open_link` (wave 2a)
 
@@ -183,7 +183,7 @@ Changed `reminders` are refused with `invalid` and the field `reminders` when th
 - `google` takes up to five values, and null.
 - `ms_graph` takes one value at most, and null only for a new event. An existing event cannot go back to the calendar's default.
 
-Reply: `key`. The edit is stored when the reply arrives; sending follows. With `scope` `series`, `start_date`, `end_date`, `all_day` and `repeat` must stay as they were.
+Reply: `key`. The edit is stored when the reply arrives; sending follows by itself, and its result arrives as `changed`. With `scope` `series`, `start_date`, `end_date`, `all_day` and `repeat` must stay as they were.
 
 `not_found` means the event was deleted elsewhere while the editor was open. The draft can be saved as a new event with `key` null and a new `operation_id`.
 
