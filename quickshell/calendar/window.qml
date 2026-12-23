@@ -7,9 +7,9 @@ FloatingWindow {
     id: window
     title: "Calendar"
     visible: true
-    implicitWidth: 860
-    implicitHeight: 640
-    minimumSize: Qt.size(680, 500)
+    implicitWidth: app.theme.window.width
+    implicitHeight: app.theme.window.height
+    minimumSize: app.theme.smallestWindow
     color: app.color
 
     App {

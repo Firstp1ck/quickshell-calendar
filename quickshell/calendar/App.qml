@@ -18,19 +18,22 @@ Rectangle {
     property string today
     property int minute: 0
     property string cursor
-    property bool fromMonth: false // the day was opened from the month, and Escape returns there
+    property string cameFrom: "" // the view the day was opened from, where Escape returns to
     property var opened: null // the event on the event page
 
     property bool helperRunning: false
     property bool ready: false // the settings are known, so ranges can be asked for
     property bool helperStopped: false
     property int lastId: 0
-    property var pending: ({}) // request id: function that gets the reply and returns true when it handled an error
+    property var pending: ({}) // request id: {name, done}; done gets the reply and returns true when it handled an error
+    property var newest: ({}) // request name: id of its newest request, for the requests in snapshots
+    readonly property var snapshots: ["settings", "calendars", "accounts", "range"]
     property int generation: 0
     property bool waitingForRange: false
     property bool accountsAgain: false
     property bool accountsAsked: false
     property string message: ""
+    property string messageFrom: "" // the request that failed
 
     property var settings: ({default_calendar: null, first_weekday: "monday", background_sync: true})
     property var events: []
@@ -66,11 +69,20 @@ Rectangle {
         const add = (number, text, tone) => { if (number) list.push({text: text, tone: tone}) }
         add(slow.passed, "Loading…", theme.primary)
         add(status?.offline, "Offline" + (status?.synced_at ? ", as of " + Words.momentText(status.synced_at, today) : ""), theme.warning)
-        add(ready && rangeLoaded && !coverage.complete && !coverage.loading, "May be out of date", theme.warning)
-        add(status?.waiting, status?.waiting + " waiting", theme.ink)
-        add(status?.held, status?.held + " on hold", theme.ink)
-        add(status?.failed, status?.failed + " not sent", theme.error)
         add(status?.conflicts, Words.count(status?.conflicts, "conflict", "conflicts"), theme.warning)
+        add(status?.failed, status?.failed + " not sent", theme.error)
+        add(status?.held, status?.held + " on hold", theme.ink)
+        add(status?.waiting, status?.waiting + " waiting", theme.ink)
+        add(ready && rangeLoaded && !coverage.complete && !coverage.loading, "May be out of date", theme.warning)
+        return list
+    }
+    // The most important notices come first, and the last ones give way in a small window.
+    readonly property var shownNotices: {
+        const list = notices.slice()
+        // Not the width of the line, which grows with its notices.
+        const room = width - 2 * theme.inset - (signInButton.visible ? signInButton.implicitWidth + theme.gap : 0)
+        const needed = () => list.reduce((sum, each) => sum + Math.ceil(statusFont.advanceWidth(each.text)) + theme.gap, 0)
+        while (list.length > 1 && needed() > room) list.pop()
         return list
     }
 
@@ -90,8 +102,8 @@ Rectangle {
         tick()
         syncIfOld()
     }
-    onFirstDayChanged: Qt.callLater(app.askRange)
-    onDayCountChanged: Qt.callLater(app.askRange)
+    onFirstDayChanged: askRange()
+    onDayCountChanged: askRange()
     onLoadingChanged: slow.passed = false
     onPageChanged: Qt.callLater(app.focusPage)
     onViewChanged: {
@@ -100,12 +112,15 @@ Rectangle {
 
     function tick() {
         const now = clock()
+        const nowShown = view !== "month" && timeGrid.nowShown()
         const two = number => String(number).padStart(2, "0")
         const day = now.getFullYear() + "-" + two(now.getMonth() + 1) + "-" + two(now.getDate())
         // A window that stays open over midnight moves on with the day it showed.
+        const midnight = day !== today
         if (!cursor || cursor === today) cursor = day
         today = day
         minute = now.getHours() * 60 + now.getMinutes()
+        if (midnight && nowShown && timeGrid.days.includes(today)) timeGrid.showWorkday()
         minuteTimer.interval = 60050 - now.getSeconds() * 1000 - now.getMilliseconds()
         minuteTimer.restart()
     }
@@ -114,13 +129,7 @@ Rectangle {
 
     function connected() {
         helperRunning = true
-        send("hello", {}, reply => {
-            if (reply.ok) takeSettings(reply)
-            ready = true
-            askRange()
-            askCalendars()
-            askAccounts()
-        })
+        askSettings()
     }
     function disconnected() {
         helperRunning = false
@@ -129,18 +138,23 @@ Rectangle {
         waitingForRange = false
         accountsAsked = false
         pending = {}
+        newest = {}
         status = null
+        if (messageFrom) report("")
     }
     function send(name, fields, done) {
         if (!helperRunning) return
         lastId += 1
-        pending[lastId] = done
+        // hello holds the settings too and is only sent until its reply, so both count as one.
+        const topic = name === "hello" ? "settings" : name
+        pending[lastId] = {name: topic, done: done}
+        newest[topic] = lastId
         request(Object.assign({id: lastId, request: name}, fields))
     }
     function receive(data) {
         helperStopped = false
         if (data.event === "changed") {
-            if (data.what.includes("settings")) send("settings", {}, reply => { if (reply.ok) takeSettings(reply) })
+            if (data.what.includes("settings")) askSettings()
             if (data.what.includes("events")) askRange()
             if (data.what.includes("calendars")) askCalendars()
             if (data.what.includes("accounts")) askAccounts()
@@ -149,22 +163,41 @@ Rectangle {
             status = data
             if (first) syncIfOld()
         } else if (pending[data.reply]) {
-            const done = pending[data.reply]
+            const request = pending[data.reply]
             delete pending[data.reply]
-            if (!done(data) && !data.ok) message = data.message
+            // Replies can overtake each other, so only the newest request for a snapshot counts.
+            if (snapshots.includes(request.name) && newest[request.name] !== data.reply) return
+            if (data.ok && messageFrom === request.name) report("")
+            if (!request.done(data) && !data.ok) report(data.message, request.name)
         }
     }
-    function takeSettings(reply) {
-        settings = reply.settings
-        if (reply.problem) message = reply.problem.message
+    function report(text, from) {
+        message = text
+        messageFrom = from ?? ""
     }
+    function askSettings() {
+        send(ready ? "settings" : "hello", {}, reply => {
+            if (reply.ok) {
+                settings = reply.settings
+                if (reply.problem) report(reply.problem.message, "settings")
+            }
+            if (ready) return
+            ready = true
+            askRange()
+            askCalendars()
+            askAccounts()
+        })
+    }
+    // Several reasons to read the days at once make one request.
     function askRange() {
+        Qt.callLater(app.sendRange)
+    }
+    function sendRange() {
         if (!ready || !firstDay) return
         generation += 1
-        const asked = generation
         waitingForRange = true
-        send("range", {start: firstDay, end: endDay, generation: asked}, reply => {
-            if (asked !== generation) return
+        send("range", {start: firstDay, end: endDay, generation: generation}, reply => {
+            if (reply.ok && reply.generation !== generation) return
             waitingForRange = false
             if (reply.ok) takeRange(reply)
         })
@@ -181,7 +214,7 @@ Rectangle {
         opened = events.find(event => event.key === opened.key) ?? null
         if (opened) return
         page = "calendar"
-        message = "The event was moved or removed."
+        report("The event was moved or removed.")
     }
     function askCalendars() {
         send("calendars", {}, reply => { if (reply.ok) calendars = reply.calendars })
@@ -204,7 +237,7 @@ Rectangle {
         })
     }
     function sync() {
-        message = ""
+        report("")
         syncAsked = clock().getTime()
         send("sync", {}, () => {})
     }
@@ -218,26 +251,26 @@ Rectangle {
     // Moving around
 
     function pick(day) {
-        message = ""
+        report("")
         // The focused event may not be on the new day.
         if (page === "calendar" && currentView.activeFocus) currentView.focusDay()
         cursor = day
     }
     function show(name) {
-        message = ""
-        fromMonth = false
+        report("")
+        cameFrom = ""
         page = "calendar"
         if (view === "month" && name !== "month") Qt.callLater(timeGrid.showWorkday)
         view = name
     }
     function openDay(day) {
-        const origin = view === "month"
+        const origin = view
         pick(day)
         show("day")
-        fromMonth = origin
+        cameFrom = origin
     }
     function openEvent(event) {
-        message = ""
+        report("")
         opened = event
         page = "event"
     }
@@ -251,7 +284,7 @@ Rectangle {
     }
     function back() {
         if (page !== "calendar") page = "calendar"
-        else if (fromMonth) show("month")
+        else if (cameFrom) show(cameFrom)
         else dismiss()
     }
     function focusPage() {
@@ -494,19 +527,23 @@ Rectangle {
             }
         }
 
+        FontMetrics {
+            id: statusFont
+            font.family: app.theme.face
+            font.pixelSize: app.theme.small
+        }
         RowLayout {
             objectName: "status"
             Layout.fillWidth: true
-            Layout.maximumHeight: 24
+            Layout.maximumHeight: app.theme.strip
             visible: app.notices.length > 0 || app.signIn.length > 0
-            spacing: app.theme.unit * 2
+            spacing: app.theme.gap
             Repeater {
-                model: app.notices
+                model: app.shownNotices
                 LabelText {
                     required property var modelData
-                    required property int index
-                    // Only the first one, which can be a long message, is shortened.
-                    Layout.fillWidth: index === 0
+                    // A long message stands alone and is shortened.
+                    Layout.fillWidth: app.shownNotices.length === 1
                     Layout.maximumWidth: Math.ceil(implicitWidth)
                     text: modelData.text
                     font.pixelSize: app.theme.small
@@ -517,9 +554,10 @@ Rectangle {
             }
             Item { Layout.fillWidth: true; Layout.preferredWidth: 0 }
             ActionButton {
+                id: signInButton
                 objectName: "signIn"
                 visible: app.signIn.length > 0 && !app.message && !app.helperStopped
-                implicitHeight: 24
+                implicitHeight: app.theme.strip
                 outlined: true
                 readonly property string who: app.signIn.length === 1 ? app.signIn[0].label : app.signIn.length + " accounts"
                 text: app.width < 800 ? "Sign in" : "Sign in to " + who

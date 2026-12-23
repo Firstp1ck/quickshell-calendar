@@ -65,6 +65,9 @@ FocusScope {
         const lowest = block.y + Math.min(block.height, flickable.height) - flickable.height
         flickable.contentY = Math.max(0, lowest, Math.min(flickable.contentY, block.y))
     }
+    function nowShown() {
+        return nowLine.day >= 0 && nowLine.y >= hours.contentY && nowLine.y <= hours.contentY + hours.height
+    }
     // Start near 07:00, moved as far as needed to show the current time. The owner calls this when the view opens.
     function showWorkday() {
         const now = days.includes(today) ? minute : 480
@@ -78,7 +81,7 @@ FocusScope {
     Row {
         id: names
         x: view.theme.gutter
-        height: 30
+        height: view.theme.strip
         Repeater {
             model: view.days
             Item {
@@ -295,7 +298,9 @@ FocusScope {
             visible: day >= 0
             y: view.minute / 60 * view.theme.hour
             LabelText {
-                y: -height / 2
+                objectName: "nowLabel"
+                // Around midnight it stays inside the grid.
+                y: Math.max(0, Math.min(hours.contentHeight - height, nowLine.y - height / 2)) - nowLine.y
                 width: view.theme.gutter - view.theme.unit
                 horizontalAlignment: Text.AlignRight
                 text: String(Math.floor(view.minute / 60)).padStart(2, "0") + ":" + String(view.minute % 60).padStart(2, "0")

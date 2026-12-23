@@ -47,7 +47,7 @@ FocusScope {
 
     Row {
         id: names
-        height: 24
+        height: month.theme.strip
         Repeater {
             model: Layout.days(month.firstDay, 7)
             LabelText {

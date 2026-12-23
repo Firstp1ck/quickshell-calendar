@@ -22,6 +22,10 @@ QtObject {
     readonly property int heading: 17
     readonly property int tiny: 11
     readonly property int control: 32
+    readonly property int strip: 24 // the status line and the row of weekday names
+    readonly property int gap: 10
+    readonly property size window: Qt.size(860, 640)
+    readonly property size smallestWindow: Qt.size(680, 500)
     readonly property int bar: 3 // the account color beside an event
     readonly property int row: 19 // one line of event text
     readonly property int hour: 44

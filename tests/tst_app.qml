@@ -57,6 +57,7 @@ Item {
         function asked(name) { return sent.filter(message => message.request === name) }
         // Answer the newest request of this name with its fixture.
         function answer(name, changes) {
+            if (name === "range") wait(1) // ranges are asked for a moment later
             const request = asked(name).pop()
             verify(request, "no request " + name)
             const more = name === "range" ? {start: request.start, end: request.end, generation: request.generation} : {}
@@ -74,6 +75,8 @@ Item {
             answer("hello", {settings: {default_calendar: null, first_weekday: "sunday", background_sync: true}})
             tryCompare(app, "firstDay", "2026-03-01")
             answer("range")
+            wait(20)
+            compare(asked("range").length, 1)
             answer("calendars")
             answer("accounts")
             const range = asked("range").pop()
@@ -95,6 +98,61 @@ Item {
             app.receive(Object.assign({}, fixtures.range.reply, {reply: old.id, generation: old.generation, start: old.start, end: old.end}))
             compare(app.events.length, 1)
             compare(app.loaded.start, "2026-03-16")
+        }
+        function test_late_errors_are_dropped() {
+            for (const name of ["settings", "calendars", "events"]) {
+                app.receive({event: "changed", what: [name]})
+                wait(1)
+                app.receive({event: "changed", what: [name]})
+                wait(1)
+            }
+            for (const name of ["settings", "calendars", "range"]) {
+                compare(asked(name).length, 2, name)
+                app.receive({reply: asked(name)[1].id, ok: false, code: "newer", message: "Newer " + name})
+                compare(notices(), ["Newer " + name])
+                app.receive({reply: asked(name)[0].id, ok: false, code: "older", message: "Older " + name})
+                compare(notices(), ["Newer " + name])
+            }
+        }
+        function test_late_settings_and_calendars_are_dropped() {
+            const settings = first => ({ok: true, settings: {default_calendar: null, first_weekday: first, background_sync: true}, problem: null})
+            const calendars = name => ({ok: true, calendars: [Object.assign({}, fixtures.calendars.reply.calendars[0], {name: name})]})
+            for (let round = 0; round < 2; round++) app.receive({event: "changed", what: ["settings", "calendars"]})
+            const [oldSettings, newSettings] = asked("settings")
+            const [oldCalendars, newCalendars] = asked("calendars")
+            app.receive(Object.assign({reply: newSettings.id}, settings("sunday")))
+            app.receive(Object.assign({reply: oldSettings.id}, settings("monday")))
+            compare(app.firstDay, "2026-03-01")
+            app.receive(Object.assign({reply: newCalendars.id}, calendars("New name")))
+            app.receive(Object.assign({reply: oldCalendars.id}, calendars("Old name")))
+            compare(app.calendars[0].name, "New name")
+        }
+        function test_range_needs_its_generation() {
+            const before = app.events
+            app.receive({event: "changed", what: ["events"]})
+            wait(1)
+            answer("range", {generation: asked("range")[0].generation - 1, events: []})
+            verify(app.events === before)
+        }
+        function test_errors_end_with_their_cause() {
+            const fail = () => {
+                app.receive({event: "changed", what: ["events"]})
+                wait(1)
+                app.receive({reply: asked("range").pop().id, ok: false, code: "internal", message: "It failed."})
+                compare(notices(), ["It failed."])
+            }
+            fail()
+            app.receive({event: "changed", what: ["calendars"]})
+            answer("calendars")
+            compare(notices(), ["It failed."])
+            app.receive({event: "changed", what: ["events"]})
+            answer("range")
+            compare(notices(), [])
+            fail()
+            app.disconnected()
+            app.connected()
+            answer("hello")
+            compare(notices(), [])
         }
         function test_same_events_do_not_rebuild() {
             const more = part("more-2026-03-10")
@@ -201,6 +259,19 @@ Item {
             keyClick(Qt.Key_Escape)
             compare(dismissed.count, 1)
         }
+        function test_escape_from_a_day_of_the_week() {
+            keyClick(Qt.Key_W)
+            tryVerify(() => part("time").activeFocus)
+            keyClick(Qt.Key_Return)
+            compare(app.view, "day")
+            keyClick(Qt.Key_Escape)
+            compare([app.view, dismissed.count], ["week", 0])
+            keyClick(Qt.Key_Escape)
+            compare(dismissed.count, 1)
+            keyClick(Qt.Key_D)
+            keyClick(Qt.Key_Escape)
+            compare(dismissed.count, 2)
+        }
         function test_more_opens_the_day() {
             mouseClick(part("more-2026-03-10"))
             compare([app.view, app.cursor], ["day", "2026-03-10"])
@@ -238,7 +309,7 @@ Item {
         function test_status_line() {
             verify(!part("status").visible || part("signIn").visible)
             status({})
-            compare(notices().slice(1), ["3 waiting", "1 on hold", "1 not sent", "2 conflicts"])
+            compare(notices().slice(1), ["2 conflicts", "1 not sent", "1 on hold", "3 waiting"])
             verify(notices()[0].startsWith("Offline, as of ") && notices()[0].endsWith(" 08:30"))
             compare(part("signIn").text, "Sign in to club@example.com")
             mouseClick(part("signIn"))
@@ -248,12 +319,16 @@ Item {
         }
         function test_status_line_fits_the_smallest_window() {
             stage.width = 680
-            status({})
+            app.receive({event: "changed", what: ["events"]})
+            answer("range", {coverage: {complete: false, loading: false, read_at: null}})
+            status({waiting: 1234, held: 1234, failed: 1234, conflicts: 1234})
             wait(50)
+            compare(notices().length, 6)
+            verify(app.shownNotices.some(each => each.text === notices()[0]) && notices()[0].endsWith("08:30"))
             const row = part("status")
             const items = Array.from(row.children).filter(each => each.visible && each.width > 0)
             for (const item of items) {
-                verify(item.x + item.width <= row.width + 1)
+                verify(item.mapToItem(app, item.width, 0).x <= 680 - app.theme.inset + 1, item.text)
                 verify(!item.truncated, item.text)
             }
             stage.width = 860
@@ -276,7 +351,7 @@ Item {
             app.connected()
             answer("hello")
             compare(notices(), [])
-            compare(asked("range").length, 1)
+            tryVerify(() => asked("range").length === 1)
         }
         function test_welcome_without_accounts() {
             app.receive({event: "changed", what: ["events", "accounts"]})
@@ -311,6 +386,34 @@ Item {
             now = new Date(2026, 2, 12, 0, 0)
             app.tick()
             compare([app.today, app.cursor], ["2026-03-12", "2026-03-20"])
+        }
+        function test_midnight_keeps_the_current_time_in_sight() {
+            const hours = part("hours")
+            const label = part("nowLabel")
+            const seen = () => {
+                const y = label.mapToItem(hours, 0, 0).y
+                return y >= 0 && y + label.height <= hours.height
+            }
+            for (const view of ["day", "week"]) {
+                now = new Date(2026, 2, 10, 23, 59)
+                app.pick("2026-03-10")
+                app.tick()
+                app.pick(app.today)
+                app.show(view)
+                wait(20)
+                part("time").showWorkday()
+                verify(seen(), view + " before")
+                now = new Date(2026, 2, 11, 0, 0)
+                app.tick()
+                verify(seen(), view + " after")
+            }
+            // A view that was scrolled elsewhere stays there.
+            now = new Date(2026, 2, 11, 23, 59)
+            app.tick()
+            hours.contentY = 200
+            now = new Date(2026, 2, 12, 0, 0)
+            app.tick()
+            compare(hours.contentY, 200)
         }
         function test_header_has_names_and_keyboard_focus() {
             for (const name of ["previous", "today", "next", "add", "refresh", "settings", "close"]) {

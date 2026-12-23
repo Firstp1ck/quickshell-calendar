@@ -9,7 +9,7 @@ Button {
     property string hint: text
     property bool symbol: false
     property int symbolSize: theme.heading
-    implicitHeight: 32
+    implicitHeight: theme.control
     implicitWidth: Math.max(34, contentItem.implicitWidth + (symbol ? 16 : 24))
     padding: 0
     hoverEnabled: true
