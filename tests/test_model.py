@@ -46,6 +46,16 @@ class ZoneTest(unittest.TestCase):
         repeated = read(start_date="2026-10-25", start_time="02:30", end_date="2026-10-25", end_time="03:30")
         self.assertEqual((repeated["starts"], repeated["ends"]), ("2026-10-25T00:30:00Z", "2026-10-25T02:30:00Z"))
 
+    def test_windows_zone_names(self):
+        self.assertTrue(model.is_zone("Eastern Standard Time"))
+        for name in ("Europe/Nowhere", "Customized Time Zone", "tzone://Microsoft/Custom", None):
+            self.assertFalse(model.is_zone(name))
+        self.assertEqual(model.local_minute("2026-03-10T11:00:00Z", "W. Europe Standard Time"), "2026-03-10T12:00")
+        # The name an event came with is the one to send back.
+        event = timed("2026-03-10T11:00:00Z", "2026-03-10T12:00:00Z", zone="W. Europe Standard Time")
+        changed = model.changes(event, opened(event), fields(end_time="14:00"), ZURICH)
+        self.assertEqual((changed["zone"], changed["ends"]), ("W. Europe Standard Time", "2026-03-10T13:00:00Z"))
+
     def test_half_hour_zones(self):
         self.assertEqual(model.read_fields(fields(), "Asia/Kolkata")["starts"], "2026-03-10T06:30:00Z")
         self.assertEqual(model.read_fields(fields(), "Asia/Kathmandu")["starts"], "2026-03-10T06:15:00Z")

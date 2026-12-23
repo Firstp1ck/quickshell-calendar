@@ -129,7 +129,7 @@ No fields. Asks GNOME Online Accounts and stores the answer. Send the next one o
   - `state`: `active`, `off` (switched off here), `off_in_goa` (calendar switched off in GNOME Online Accounts) or `removed`. A removed account is listed only while it has open edits.
   - `attention`: true when the account needs a new sign-in
   - `synced_at`: local moment of the last complete sync, or null
-  - `problem`: null, or `{"code", "message"}` from the last sync with one of the codes `sign_in_needed`, `offline`, `no_access`, `provider_error`, `incomplete`
+  - `problem`: null, or `{"code", "message"}` from the last sync with one of the codes `sign_in_needed`, `offline`, `no_access`, `provider_error`, `incomplete`, `no_certificates`
   - `edits`: every open edit of this account as a complete event with `edit` set, oldest first, whatever its date. Events of hidden calendars are included.
 
 ### `calendars` (wave 1)
@@ -144,7 +144,7 @@ No fields. Reply:
 Fields: `start` and `end`, dates with `end` exclusive and at most 370 days apart, and `generation`, a whole number that the reply repeats. Drop a reply whose `generation` is not the latest. Reply:
 
 - `generation`, `start`, `end`
-- `coverage`: `complete` is false when some of these days were never read for a shown calendar, or need to be read again. The stored events are in the reply either way, so keep showing them. `loading` is true when the helper started reading them; `changed` follows. It is always false until wave 2a. `read_at` is the local moment of the oldest read, or null.
+- `coverage`: `complete` is false when some of these days were never read for a shown calendar, or need to be read again. The stored events are in the reply either way, so keep showing them. `loading` is true while the helper reads some of them, which it starts by itself when they were never read or not in the last two minutes. `changed` follows, also when the read failed; `loading` is then false for two minutes or until `sync`. `read_at` is the local moment of the oldest read, or null.
 - `events`: every event that touches one of the days, once, however many days it spans. Its dates can lie outside the range. The order is by `start_date`, all-day events first, then `start_time`, then longer events first, by their real length.
 
 Events of hidden calendars are left out.
@@ -217,8 +217,8 @@ Sent after `hello` and whenever a value changes.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `syncing` | true or false | Reading or sending right now |
-| `offline` | true or false | The last attempt found no connection |
-| `synced_at` | local moment or null | End of the last complete sync |
+| `offline` | true or false | The last attempt found no connection for any account |
+| `synced_at` | local moment or null | End of the last complete sync. With several accounts the oldest one, without those that need a new sign-in. |
 | `waiting` | number | Edits in the states `waiting` and `sending` |
 | `held`, `failed`, `conflicts` | number | Edits in these states |
 | `sign_in` | list | The `account` of each active account that needs a new sign-in |

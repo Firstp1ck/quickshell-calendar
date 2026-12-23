@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 from zoneinfo import ZoneInfo
+from windows_zones import WINDOWS_ZONES
 
 TEXTS = ("title", "location", "notes")
 TIMES = ("all_day", "starts", "ends", "zone")
@@ -32,6 +33,8 @@ EVENT_DEFAULTS = {
     "view_only": None, "notes_view_only": None, "guests": 0, "organizer": None, "link": None,
     # The ID a new event was created with: Google's own event or series ID, Microsoft's transactionId.
     "create_id": None,
+    # Minutes before the start; a reminder after the start is negative. None means the provider's answer did not say.
+    "reminders": [],
 }
 EVENT_FIELDS = ("provider_event_id", "version", "all_day", "starts", "ends", *EVENT_DEFAULTS)
 
@@ -60,6 +63,10 @@ def event(**values):
     else:
         start = instant(result["starts"])
         result["starts"], result["ends"] = utc_text(start), utc_text(max(start, instant(result["ends"])))
+    if result["reminders"] is not None:
+        if any(type(minutes) is not int for minutes in result["reminders"]):
+            raise ValueError("A reminder needs whole minutes")
+        result["reminders"] = sorted(set(result["reminders"]))
     result["link"] = safe_link(result["link"])
     return result
 
@@ -90,11 +97,16 @@ def now():
     return utc_text(datetime.now(timezone.utc))
 
 
+def zone_info(name):
+    """The rules of a zone. Outlook also stores Windows names, which are kept as they are to be sent back."""
+    return ZoneInfo(WINDOWS_ZONES.get(name, name))
+
+
 def is_zone(name):
     try:
-        ZoneInfo(name)
+        zone_info(name)
         return True
-    except (OSError, ValueError, TypeError):
+    except (KeyError, OSError, ValueError, TypeError):
         return False
 
 
@@ -119,15 +131,15 @@ def local_zone():
 
 def local_minute(text, zone):
     """A UTC instant as local wall time without an offset, for example 2026-03-02T09:00."""
-    return instant(text).astimezone(ZoneInfo(zone)).strftime("%Y-%m-%dT%H:%M")
+    return instant(text).astimezone(zone_info(zone)).strftime("%Y-%m-%dT%H:%M")
 
 
 def local_to_utc(day, clock, zone, field="start_time", fold=0):
     """Convert local wall time. A repeated time in autumn means the first one, or the second with fold=1."""
     wall = datetime.combine(day, clock).replace(fold=fold)
     try:
-        moment = wall.replace(tzinfo=ZoneInfo(zone)).astimezone(timezone.utc)
-        exists = moment.astimezone(ZoneInfo(zone)).replace(tzinfo=None) == wall
+        moment = wall.replace(tzinfo=zone_info(zone)).astimezone(timezone.utc)
+        exists = moment.astimezone(zone_info(zone)).replace(tzinfo=None) == wall
     except OverflowError:
         raise Invalid(field, "This date is out of range.") from None
     if not exists:
@@ -188,7 +200,7 @@ def overlaps(event, first, end, zone):
 
 def day_start(day, zone):
     """The first instant of a local day; some zones skip midnight when clocks change."""
-    wall = datetime.combine(date.fromisoformat(day), time(), ZoneInfo(zone))
+    wall = datetime.combine(date.fromisoformat(day), time(), zone_info(zone))
     return utc_text(wall)
 
 
@@ -301,7 +313,7 @@ def as_seen(stored, seen, zone, version):
         return event(**texts, **reasons, version=version, all_day=seen["all_day"], starts=starts, ends=ends,
                      zone=None if seen["all_day"] else stored["zone"] or zone,
                      notes_formatted=bool(seen["notes_formatted"]), guests=int(seen["guests"]), organizer=seen["organizer"],
-                     **{name: stored[name] for name in ("provider_event_id", "series_id", "create_id", "link")})
+                     **{name: stored[name] for name in ("provider_event_id", "series_id", "create_id", "link", "reminders")})
     except (KeyError, TypeError, ValueError):
         raise Invalid(None, "The opened event is incomplete.") from None
 
@@ -329,7 +341,7 @@ def shift_series(starts, ends, zone, start_minutes, end_minutes):
         if not minutes:
             moved.append(utc_text(instant(moment)))
             continue
-        wall = instant(moment).astimezone(ZoneInfo(zone)).replace(tzinfo=None, fold=0)
+        wall = instant(moment).astimezone(zone_info(zone)).replace(tzinfo=None, fold=0)
         target = wall + timedelta(minutes=minutes)
         if field == "start_time" and target.date() != wall.date():
             raise Invalid(field, "A series cannot be moved across midnight.")
