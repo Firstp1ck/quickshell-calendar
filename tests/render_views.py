@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Draw every view and state from the protocol fixtures to PNG files, without opening a window.
 
-Usage: tests/render_views.py FOLDER. Dates follow the locale of the environment.
+Usage: tests/render_views.py FOLDER [SCENE...]. Dates follow the locale of the environment.
 """
 import json
 import os
@@ -42,6 +42,27 @@ SCENES = {
     "event-failed": "open('Budget 2027')",
     "event-conflict": "open('Workshop with Bern')",
     "event-gone": "open('Safety training, part 1')",
+    "event-new-discard": "open('Pottery course'); click('discard')",
+    "event-held": "synced(); held(); open('Handover')",
+    "event-series-busy": "failed('series_busy', 'Another edit of this series is open.'); open('Budget 2027')",
+    "event-delete": "open('Dinner with Lea'); click('delete')",
+    "event-delete-which": "open('Team meeting'); click('delete')",
+    "event-delete-series": "open('Team meeting'); click('delete'); click('answer-load-delete'); reply('load_series')",
+    "event-loading-series": "open('Team meeting'); click('edit-button'); click('answer-edit-series')",
+    "conflict-delete": "deletedConflict(); open('Workshop with Bern')",
+    "conflict-long": "longConflict(); open('Workshop with Bern')",
+    "editor-new": "app.addEvent('2026-03-12')",
+    "editor-new-all-day": "app.addEvent('2026-03-12', '')",
+    "editor-new-repeats": "app.addEvent('2026-03-12', '18:00'); type('edit-title', 'Choir'); pickValue('repeat', 'week'); type('until', '2026-06-25')",
+    "editor-reminder-list": "app.addEvent('2026-03-12', '18:00'); type('edit-title', 'Choir'); click('reminder')",
+    "editor-change": "edit('Quarter planning')",
+    "editor-guests-notes": "edit('Dinner with Lea'); type('edit-notes', 'Bring the photos and the game')",
+    "editor-notes-view-only": "open('Team meeting'); click('edit-button'); click('answer-edit-date')",
+    "editor-series": "editSeries(); type('start-time', '10'); key(Qt.Key_Tab)",
+    "editor-error": "app.addEvent('2026-03-29', '01:30'); type('edit-title', 'Night walk'); type('start-time', '2:30'); refused()",
+    "editor-refused": "edit('Quarter planning'); type('edit-title', 'Planning'); refused('not_found', 'This event no longer exists.')",
+    "editor-discard": "edit('Quarter planning'); type('edit-title', 'Planning'); key(Qt.Key_Escape)",
+    "editor-long": "crowded(); edit(longTitle)",
     "event-deleting": "open('Return library books')",
     "event-long": "crowded(); open(longTitle)",
     "loading": "status({offline: false}); app.pick('2026-05-10')",
@@ -62,7 +83,7 @@ Item {
     id: stage
     width: 860
     height: 640
-    App { id: app; active: true; anchors.fill: parent; clock: () => test.clockNow }
+    App { id: app; active: true; anchors.fill: parent; clock: () => test?.clockNow ?? new Date() }
 
     TestCase {
         id: test
@@ -77,8 +98,8 @@ Item {
             target: app
             function onRequest(message) { test.last[message.request] = message }
         }
-        function reply(name, more) {
-            app.receive(Object.assign({}, test.fixtures[name].reply, {reply: last[name].id}, more))
+        function reply(name, more, request) {
+            app.receive(Object.assign({}, test.fixtures[name].reply, {reply: last[request ?? name].id}, more))
         }
         function status(changes) { app.receive(Object.assign({}, fixtures.push_status.push, changes)) }
         function start() {
@@ -86,6 +107,7 @@ Item {
             app.disconnected()
             app.receive({})
             app.tick()
+            app.saving = null
             app.page = "calendar"
             app.view = "month"
             app.cursor = "2026-03-10"
@@ -124,6 +146,48 @@ Item {
                 {key: "edited", start_date: "2026-03-10", end_date: "2026-03-10", start_time: "10:10", end_time: "12:00"}))
             range(more.concat(fixtures.range.reply.events, [long]))
         }
+        // The events with other values for one of them.
+        function changed(title, change) {
+            const events = JSON.parse(JSON.stringify(fixtures.range.reply.events))
+            change(events.find(each => each.title === title))
+            range(events)
+        }
+        function held() { changed("Handover", event => event.edit.state = "held") }
+        function failed(code, message) { changed("Budget 2027", event => Object.assign(event.edit, {code: code, message: message})) }
+        function deletedConflict() {
+            changed("Workshop with Bern", event => {
+                Object.assign(event.edit, {operation: "delete", changed: [], choices: ["delete_anyway", "keep_theirs"]})
+                Object.assign(event.edit.theirs, {start_time: "13:00", title: event.title})
+            })
+        }
+        function longConflict() {
+            changed("Workshop with Bern", event => {
+                Object.assign(event, {title: "Workshop with Bern", notes: "Agenda\n- Introduction and goals\n- Results of the second quarter"})
+                Object.assign(event.edit, {changed: ["title", "location", "notes", "times"]})
+                Object.assign(event.edit.theirs, {title: longTitle, notes: Array.from({length: 14}, (_, line) => "Line " + (line + 1) + " of <b>plain</b> notes").join("\n"),
+                    end_date: "2026-03-18", end_time: "12:00", reminders: [10]})
+            })
+        }
+        function click(name) { wait(30); mouseClick(findChild(app, name)); wait(30) }
+        function type(name, text) {
+            wait(30)
+            const field = findChild(app, name)
+            field.forceActiveFocus()
+            field.text = text
+        }
+        function pickValue(name, value) { findChild(app, name).chosen(value) }
+        function edit(title) { open(title); click("edit-button") }
+        function editSeries() {
+            open("Team meeting")
+            click("edit-button")
+            click("answer-edit-series")
+            reply("load_series")
+        }
+        function refused(code, message) {
+            findChild(app, "editor").save()
+            if (code) app.receive({reply: last.save_event.id, ok: false, code: code, message: message})
+            else reply("error_invalid", {}, "save_event")
+        }
         function open(title) { app.openEvent(app.events.find(each => each.title === title)) }
         function midnight() {
             wait(20)
@@ -155,11 +219,11 @@ Item {
 """
 
 
-def render(folder):
+def render(folder, scenes):
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
     rows = [{"tag": f"{scene} {width}", "scene": scene, "width": width, "height": height,
-             "file": str(folder / f"{scene}-{width}x{height}.png")} for scene in SCENES for width, height in SIZES]
+             "file": str(folder / f"{scene}-{width}x{height}.png")} for scene in scenes for width, height in SIZES]
     for row in rows:
         Path(row["file"]).unlink(missing_ok=True)
     fixtures = {path.stem: json.loads(path.read_text()) for path in FIXTURES.glob("*.json")}
@@ -179,6 +243,6 @@ def render(folder):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) < 2 or not set(sys.argv[2:]) <= set(SCENES):
         sys.exit(__doc__)
-    render(sys.argv[1])
+    render(sys.argv[1], sys.argv[2:] or SCENES)
