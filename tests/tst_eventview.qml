@@ -80,6 +80,11 @@ Item {
             compare(part("edit-button").visible, data.editable)
             compare(part("delete").visible, data.editable)
         }
+        function test_every_edit_shows_its_message() {
+            const edit = fixture.find(event => event.title === "Workshop with Bern").edit
+            open("Workshop with Bern", {edit: Object.assign({}, edit, {code: "series_busy", message: "Another edit is open."})})
+            compare(remark("edit"), "Also changed elsewhere. Another edit is open.")
+        }
         function test_no_link_no_button() {
             open("Pottery course")
             verify(!part("browser").visible)

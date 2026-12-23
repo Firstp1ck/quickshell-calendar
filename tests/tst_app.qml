@@ -118,6 +118,21 @@ Item {
             compare(asked("accounts").length, 2)
         }
 
+        function test_busy_accounts_are_asked_again() {
+            app.receive({event: "changed", what: ["accounts"]})
+            app.receive({reply: asked("accounts")[0].id, ok: false, code: "busy", message: "Try again in a moment."})
+            compare(notices(), [])
+            tryVerify(() => asked("accounts").length === 2, 5000)
+            answer("accounts")
+        }
+        function test_days_to_read_again_keep_their_events() {
+            const before = app.events.length
+            app.receive({event: "changed", what: ["events"]})
+            answer("range", {coverage: {complete: false, loading: false, read_at: "2026-03-09T08:30"}})
+            compare(app.events.length, before)
+            compare(notices(), ["May be out of date"])
+        }
+
         function test_view_keys() {
             for (const [key, view] of [[Qt.Key_D, "day"], [Qt.Key_W, "week"], [Qt.Key_M, "month"]]) {
                 keyClick(key)
@@ -252,7 +267,7 @@ Item {
             compare(notices(), [])
             app.receive({event: "changed", what: ["events"]})
             answer("range", {coverage: {complete: false, loading: false, read_at: null}})
-            compare(notices(), ["Not all loaded"])
+            compare(notices(), ["May be out of date"])
         }
         function test_helper_stops_and_returns() {
             app.disconnected()

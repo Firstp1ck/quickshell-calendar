@@ -25,7 +25,7 @@ Rectangle {
     property bool ready: false // the settings are known, so ranges can be asked for
     property bool helperStopped: false
     property int lastId: 0
-    property var pending: ({}) // request id: function that gets the reply
+    property var pending: ({}) // request id: function that gets the reply and returns true when it handled an error
     property int generation: 0
     property bool waitingForRange: false
     property bool accountsAgain: false
@@ -66,7 +66,7 @@ Rectangle {
         const add = (number, text, tone) => { if (number) list.push({text: text, tone: tone}) }
         add(slow.passed, "Loading…", theme.primary)
         add(status?.offline, "Offline" + (status?.synced_at ? ", as of " + Words.momentText(status.synced_at, today) : ""), theme.warning)
-        add(ready && rangeLoaded && !coverage.complete && !coverage.loading, "Not all loaded", theme.warning)
+        add(ready && rangeLoaded && !coverage.complete && !coverage.loading, "May be out of date", theme.warning)
         add(status?.waiting, status?.waiting + " waiting", theme.ink)
         add(status?.held, status?.held + " on hold", theme.ink)
         add(status?.failed, status?.failed + " not sent", theme.error)
@@ -151,8 +151,7 @@ Rectangle {
         } else if (pending[data.reply]) {
             const done = pending[data.reply]
             delete pending[data.reply]
-            if (!data.ok) message = data.message
-            done(data)
+            if (!done(data) && !data.ok) message = data.message
         }
     }
     function takeSettings(reply) {
@@ -199,6 +198,9 @@ Rectangle {
                 goaProblem = reply.goa_problem
             }
             if (accountsAgain) askAccounts()
+            // Another process, such as the background sync, is reading the accounts.
+            else if (reply.code === "busy") accountsRetry.restart()
+            return reply.code === "busy"
         })
     }
     function sync() {
@@ -296,6 +298,11 @@ Rectangle {
         repeat: true
         running: app.active
         onTriggered: app.sync()
+    }
+    Timer {
+        id: accountsRetry
+        interval: 3000
+        onTriggered: if (app.ready) app.askAccounts()
     }
     // Quick answers must not make the status line flash.
     Timer {
