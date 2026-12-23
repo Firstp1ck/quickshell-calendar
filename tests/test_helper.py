@@ -2,21 +2,26 @@ import io
 import json
 import os
 from pathlib import Path
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "quickshell/calendar")]
 from fake_busctl import CLIENT_SECRET, account, write_state
+from fake_provider import FakeProvider
 from goa import Goa
 from helper import Helper
-from locks import AccountsLock, SendLock
+from locks import AccountsLock, ReadLock, SendLock
 import model
 from store import Store
+from test_fake_provider import google
 
 ANNA = model.key("account_1", "google", "anna@example.com")
 FAKE = str(ROOT / "tests/fake_busctl.py")
@@ -35,8 +40,17 @@ class HelperCase(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         write_state(self.state, [account("account_1")])
+        self.fake = self.enterContext(FakeProvider())
+        for name in ("club", "extra", "home"):
+            self.fake.add_calendar("google", name, name.title(), writable=name != "club", main=name == "home")
+        self.addresses = {"google": self.fake.google, "ms_graph": self.fake.microsoft}
         self.output = io.BytesIO()
-        self.helper = Helper(self.data, Goa(FAKE), self.output)
+        self.helper = self.new_helper()
+
+    def new_helper(self):
+        helper = Helper(self.data, Goa(FAKE), self.output, self.addresses)
+        self.addCleanup(helper.close)
+        return helper
 
     def ask(self, name, **fields):
         """Return the reply, and keep the pushes sent with it."""
@@ -124,7 +138,7 @@ class RequestTest(HelperCase):
         self.assertTrue(self.ask("set_calendar_visible", calendar=home, visible=False)["ok"])
         self.assertEqual(self.pushes, [{"event": "changed", "what": ["calendars", "events"]}])
         self.assertTrue(self.ask("set_account_enabled", account=ANNA, enabled=False)["ok"])
-        self.helper = Helper(self.data, Goa(FAKE), self.output)
+        self.helper = self.new_helper()
         self.assertEqual(self.ask("accounts")["accounts"][0]["state"], "off")
         self.assertEqual({each["calendar"]: each["visible"] for each in self.ask("calendars")["calendars"]}[home], False)
         self.assertEqual(self.ask("set_calendar_visible", calendar="other", visible=False)["code"], "not_found")
@@ -169,6 +183,186 @@ class RequestTest(HelperCase):
         self.assertNotIn(b"Secret", self.output.getvalue())
 
 
+    def test_links_open_in_the_browser(self):
+        self.add_calendars()
+        home = model.key(ANNA, "home")
+        with Store(self.data) as store:
+            store.replace_months(home, ["2026-03"], [
+                model.event(provider_event_id=name, version="1", all_day=True, starts="2026-03-10", ends="2026-03-11", link=link)
+                for name, link in (("good", "https://calendar.example.com/1"), ("bad", "file:///etc/passwd"))],
+                store.calendar_revision(home))
+        programs = self.root / "programs"
+        programs.mkdir()
+        opened = self.root / "opened"
+        with patch.dict(os.environ, PATH=str(programs)):
+            self.assertEqual(self.ask("open_link", key=model.key(home, "good"))["code"], "not_found")
+            self.assertEqual(self.ask("open_link", key=model.key(ANNA, "home", "bad"))["code"], "bad_link")
+            self.assertEqual(self.ask("open_link", key=model.key(ANNA, "home", "good"))["code"], "missing_program")
+            (programs / "xdg-open").write_text(f'#!/bin/sh\necho "$*" > {opened}.new\n/bin/mv {opened}.new {opened}\n')
+            (programs / "xdg-open").chmod(0o755)
+            self.assertEqual(self.ask("open_link", key=model.key(ANNA, "home", "good")), {"ok": True})
+        deadline = time.monotonic() + 10
+        while not opened.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(opened.read_text(), "https://calendar.example.com/1\n")
+
+    def test_one_background_read_at_a_time(self):
+        self.ask("accounts")
+        with ReadLock(self.data):
+            self.assertEqual(self.ask("sync"), {"ok": True, "started": False})
+        self.assertEqual(self.fake.requests, [])
+
+
+RUN = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import helper
+from goa import Goa
+helper.serve(helper.Helper(helper.data_folder(), Goa(sys.argv[2]), sys.stdout.buffer, json.loads(sys.argv[3])), sys.stdin.buffer)
+"""
+
+
+class SyncingTest(HelperCase):
+    """The helper as a process of its own, against the local provider."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake.add_event("google", "home", google("Lunch with Lea"))
+        self.process = subprocess.Popen(
+            [sys.executable, "-c", RUN, str(ROOT / "quickshell/calendar"), FAKE, json.dumps(self.addresses)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.messages, self.seen, self.next_id = queue.Queue(), [], 0
+        self.reader = threading.Thread(target=self.read_messages, daemon=True)
+        self.reader.start()
+        self.addCleanup(self.end)
+
+    def read_messages(self):
+        for line in self.process.stdout:
+            self.messages.put(json.loads(line))
+
+    def end(self):
+        """Close stdin and return how long the process took to end."""
+        began = time.monotonic()
+        if not self.process.stdin.closed:
+            self.process.stdin.close()
+        try:
+            self.process.wait(10)
+        finally:
+            self.process.kill()
+            self.reader.join(5)
+            if not self.process.stderr.closed:
+                self.log = self.process.stderr.read()
+            self.process.stderr.close()
+            self.process.stdout.close()
+        return time.monotonic() - began
+
+    def wait(self, wanted, seconds=10):
+        """The next message that `wanted` accepts."""
+        deadline = time.monotonic() + seconds
+        while True:
+            message = self.messages.get(timeout=max(0.01, deadline - time.monotonic()))
+            self.seen.append(message)
+            if wanted(message):
+                return message
+
+    def send(self, name, **fields):
+        self.next_id += 1
+        self.process.stdin.write(json.dumps({"id": self.next_id, "request": name, **fields}).encode() + b"\n")
+        self.process.stdin.flush()
+        return self.wait(lambda message, number=self.next_id: message.get("reply") == number)
+
+    def month(self, month="2026-03", end="2026-04"):
+        reply = self.send("range", generation=1, start=f"{month}-01", end=f"{end}-01")
+        return [each["title"] for each in reply["events"]], reply["coverage"]["complete"], reply["coverage"]["loading"]
+
+    @staticmethod
+    def changed(what):
+        return lambda message: message.get("event") == "changed" and what in message["what"]
+
+    @staticmethod
+    def status(**values):
+        return lambda message: message.get("event") == "status" and values.items() <= message.items()
+
+    def test_sync_reports_its_progress(self):
+        self.send("hello")
+        first = self.wait(self.status())
+        self.assertEqual((first["syncing"], first["offline"], first["synced_at"], first["sign_in"]), (False, False, None, []))
+        self.assertTrue(self.send("sync")["started"])
+        self.wait(self.status(syncing=True))
+        done = self.wait(self.status(syncing=False))
+        self.assertIsNotNone(done["synced_at"])
+        self.assertLessEqual({"accounts", "calendars", "events"},
+                             {what for each in self.seen if each.get("event") == "changed" for what in each["what"]})
+        self.assertEqual(len(self.send("calendars")["calendars"]), 3)
+
+    def test_a_missing_month_is_read_once(self):
+        self.send("sync")
+        self.wait(self.changed("accounts"))
+        self.wait(lambda message: self.changed("events")(message) and len(self.send("calendars")["calendars"]) == 3)
+        deadline = time.monotonic() + 10
+        while (shown := self.month()) != (["Lunch with Lea"], True, False):
+            self.assertLess(time.monotonic(), deadline, shown)
+            if shown[2]:
+                self.wait(self.changed("events"))
+        reads = [each for each in self.fake.requests if each["path"].endswith("/events") and each["query"]["timeMin"].startswith("2026-02-28")]
+        self.assertEqual(len(reads), 3)
+        self.assertEqual(self.fake.writes, [])
+
+    def test_a_month_that_cannot_be_read_is_not_asked_for_again_and_again(self):
+        self.send("sync")
+        self.send("hello")
+        self.wait(self.status(syncing=False))
+        self.fake.fault(status=403, path="/events", times=50)
+        self.assertEqual(self.month("2025-03", "2025-04"), ([], False, True))
+        self.wait(self.status(syncing=False))
+        self.assertEqual(self.month("2025-03", "2025-04"), ([], False, False))
+        self.assertEqual(len([each for each in self.fake.requests if each["status"] == 403]), 3)
+
+    def test_requests_are_answered_during_a_slow_read_and_the_end_does_not_wait(self):
+        self.send("accounts")
+        self.fake.fault(delay=8, times=5)
+        self.assertTrue(self.send("sync")["started"])
+        deadline = time.monotonic() + 5
+        while not self.fake.requests and time.monotonic() < deadline:
+            time.sleep(0.02)
+        began = time.monotonic()
+        self.send("hello")
+        self.month()
+        self.assertFalse(self.send("sync")["started"])
+        self.assertLess(time.monotonic() - began, 3)
+        self.assertLess(self.end(), 4)
+        self.assertEqual((self.process.returncode, self.log), (0, b""))
+        with ReadLock(self.data):
+            pass
+
+    def test_changes_by_another_process_are_noticed(self):
+        self.send("sync")
+        self.send("hello")
+        self.wait(self.status(syncing=False))
+        # Asking for the accounts writes to the database, but nothing to show has changed.
+        self.send("accounts")
+        with self.assertRaises(queue.Empty):
+            self.wait(lambda message: "event" in message, 2.5)
+        with Store(self.data) as store:
+            store.record_sync(ANNA, "offline")
+        self.wait(self.changed("accounts"))
+        self.wait(self.status(offline=True))
+
+    def test_nothing_private_is_stored_or_logged(self):
+        self.fake.fault(status=403, path="/calendars/club")
+        self.send("sync")
+        self.send("hello")
+        self.wait(self.status(syncing=False))
+        self.end()
+        self.assertIn(b"no_access 403", self.log)
+        for private in (b"Lunch", b"example.com", b"marker-", b"127.0.0.1", b"club"):
+            self.assertNotIn(private, self.log)
+        for path in self.data.iterdir():
+            self.assertNotIn(b"marker-", path.read_bytes())
+        self.assertNotIn("marker-", json.dumps(self.seen))
+        self.assertNotIn("marker-", Path(f"{self.state}.calls").read_text())
+
+
 class ProcessTest(HelperCase):
     def run_helper(self, lines):
         """Run the real program with a busctl of our own on the search path."""
@@ -183,7 +377,7 @@ class ProcessTest(HelperCase):
     def test_bad_lines_do_not_end_the_process(self):
         result = self.run_helper([b"nonsense", b'{"x": "' + b"a" * 2_500_000 + b'"}', b'{"id": 7, "request": "dance"}',
                                   b'{"id": 8, "request": "hello"}'])
-        replies = [json.loads(line) for line in result.stdout.splitlines()]
+        replies = [each for each in map(json.loads, result.stdout.splitlines()) if "reply" in each]
         self.assertEqual(sorted((str(each["reply"]), each["ok"]) for each in replies),
                          [("7", False), ("8", True), ("None", False), ("None", False)])
         self.assertEqual((result.returncode, result.stderr), (0, b""))

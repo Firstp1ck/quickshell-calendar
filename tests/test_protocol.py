@@ -16,12 +16,12 @@ from goa import Goa
 from helper import PROBLEMS, Helper
 import model
 import sample_month
+from store import Store
 from version import __version__
 
 FIXTURES = {path.stem: json.loads(path.read_text()) for path in sorted((ROOT / "tests/fixtures/protocol").glob("*.json"))}
 DOCUMENT = (ROOT / "docs/protocol.md").read_text()
-LATER = {"sync", "save_event", "delete_event", "load_series", "resolve_conflict", "discard_edit", "send_edits",
-         "open_accounts", "open_link"}
+LATER = {"save_event", "delete_event", "load_series", "resolve_conflict", "discard_edit", "send_edits", "open_accounts"}
 
 
 def events_in(value):
@@ -38,13 +38,16 @@ class ProtocolTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder) / "goa.json"
             write_state(state, sample_month.GOA_ACCOUNTS)
-            with patch.dict(os.environ, TZ=sample_month.ZONE, XDG_CONFIG_HOME=folder, FAKE_BUSCTL_STATE=str(state)):
+            # At this moment every stored month is fresh, so that nothing is read.
+            with patch.dict(os.environ, TZ=sample_month.ZONE, XDG_CONFIG_HOME=folder, FAKE_BUSCTL_STATE=str(state)), \
+                    patch("model.now", return_value=sample_month.READ_AT):
                 sample_month.seed(Path(folder) / "data")
                 output = io.BytesIO()
-                helper = Helper(Path(folder) / "data", Goa(str(ROOT / "tests/fake_busctl.py")), output)
+                helper = Helper(Path(folder) / "data", Goa(str(ROOT / "tests/fake_busctl.py")), output, {})
                 ready = [each for each in FIXTURES.values() if each["wave"] == "1" and "request" in each]
                 ready.sort(key=lambda each: each["request"]["id"])
-                self.assertEqual({each["request"]["request"] for each in ready}, {*helper.requests, "dance"})
+                # test_helper.py covers the two that start something outside the helper.
+                self.assertEqual({each["request"]["request"] for each in ready} | {"sync", "open_link"}, {*helper.requests, "dance"})
                 for fixture in ready:
                     output.seek(0)
                     output.truncate()
@@ -56,10 +59,21 @@ class ProtocolTest(unittest.TestCase):
                         self.assertEqual([json.loads(line) for line in output.getvalue().splitlines()],
                                          [*fixture.get("pushes", []), expected])
 
+    def test_status_is_like_the_fixture(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, TZ=sample_month.ZONE):
+            with Store(sample_month.seed(Path(folder) / "data")) as store:
+                # The edit of the removed account is held once that account is back.
+                back = {**sample_month.OLD_ACCOUNT, "id": "account_9", "calendar_disabled": True}
+                store.apply_accounts([sample_month.listed(each) for each in (*sample_month.GOA_ACCOUNTS, back)])
+                for account_id in (sample_month.ANNA, sample_month.WORK):
+                    store.record_sync(account_id, "offline")
+                helper = Helper(store.folder, None, io.BytesIO(), {})
+                self.assertEqual(helper.status(store), FIXTURES["push_status"]["push"])
+
     def test_every_request_and_push_has_a_fixture(self):
         requests = {each["request"]["request"] for each in FIXTURES.values() if "request" in each}
         self.assertEqual(requests - {"dance"}, LATER | {
-            "hello", "accounts", "calendars", "range", "set_calendar_visible", "set_account_enabled", "settings", "save_settings"})
+            "sync", "open_link", "hello", "accounts", "calendars", "range", "set_calendar_visible", "set_account_enabled", "settings", "save_settings"})
         self.assertEqual({each["push"]["event"] for each in FIXTURES.values() if "push" in each}, {"changed", "status"})
         for name, fixture in FIXTURES.items():
             with self.subTest(fixture=name):

@@ -5,19 +5,29 @@ docs/protocol.md describes every message.
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import sqlite3
+import subprocess
 import sys
 import threading
+import time
 import config
 from goa import Goa, GoaError
-from locks import Busy, SendLock
+from hostenv import host_environment
+from locks import Busy, ReadLock, SendLock
 import model
-from store import Refused, Store, StoreError, choices, data_folder
+from store import Refused, Store, StoreError, choices, data_folder, prepare_folder
+from sync import ADDRESSES, Sync
 from version import __version__
 
 WORKERS = 4
 MAX_LINE = 1_000_000
 MAX_RANGE_DAYS = 370
 SEND_LOCK_SECONDS = 15
+# A month older than this is read again when the window shows it.
+FRESH_SECONDS = 120
+CHECK_SECONDS = 1
+WATCH_RETRY_SECONDS = 30
+CLOSE_SECONDS = 1
 
 PROBLEMS = {
     "sign_in_needed": "This account needs a new sign-in.",
@@ -25,6 +35,7 @@ PROBLEMS = {
     "no_access": "The provider refused access.",
     "provider_error": "The provider had a problem.",
     "incomplete": "Not every event could be read.",
+    "no_certificates": "No certificate bundle was found. Install the ca-certificates package.",
 }
 
 
@@ -77,20 +88,32 @@ def event_order(event, zone):
 
 
 class Helper:
-    def __init__(self, folder, goa, output):
+    """`addresses` has the API address of each provider."""
+
+    def __init__(self, folder, goa, output, addresses):
         self.folder = folder
         self.goa = goa
         self.output = output
         self.output_lock = threading.Lock()
+        self.stop = threading.Event()
+        self.sync = Sync(folder, goa, addresses, self.stop, lambda: self.notice("events"))
+        # What the threads tell the watcher, which alone sends `status` and the results of reading.
+        self.wake = threading.Event()
+        self.state_lock = threading.Lock()
+        self.threads = set()
+        self.noticed = set()
+        self.greeted = False
         self.requests = {
             "hello": self.hello, "accounts": self.accounts, "calendars": self.calendars, "range": self.range,
             "set_calendar_visible": self.set_calendar_visible, "set_account_enabled": self.set_account_enabled,
-            "settings": self.settings, "save_settings": self.save_settings,
+            "settings": self.settings, "save_settings": self.save_settings, "sync": self.start_sync, "open_link": self.open_link,
         }
 
     def emit(self, message):
         line = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace") + b"\n"
         with self.output_lock:
+            if self.stop.is_set() and "event" in message:
+                return
             try:
                 self.output.write(line)
                 self.output.flush()
@@ -103,7 +126,7 @@ class Helper:
 
     def answer(self, line):
         """Answer one line. Whatever it holds, exactly one reply leaves."""
-        request_id = None
+        request_id = name = None
         try:
             try:
                 request = json.loads(line)
@@ -133,6 +156,9 @@ class Helper:
             print(f"request failed: {type(exc).__name__}", file=sys.stderr)
             reply = {"ok": False, "code": "internal", "message": "Something went wrong in the calendar helper."}
         self.emit({"reply": request_id, **reply})
+        if name == "hello":
+            self.greeted = True
+            self.wake.set()
 
     @staticmethod
     def _value(request, name, kind):
@@ -197,9 +223,14 @@ class Helper:
         zone = model.local_zone()
         with Store(self.folder) as store:
             events, coverage = store.range(first, end, zone)
+            old = model.utc_text(model.instant(model.now()) - model.timedelta(seconds=FRESH_SECONDS))
+            needed = store.unread(model.months_between(first, end), old)
+        due, loading = self.sync.claim(needed)
+        if due:
+            self.background(self._load, due)
         read_at = coverage["read_at"]
         return {"generation": generation, "start": first, "end": end,
-                "coverage": {"complete": coverage["complete"], "loading": False,
+                "coverage": {"complete": coverage["complete"], "loading": loading,
                              "read_at": read_at and model.local_minute(read_at, zone)},
                 "events": [event_reply(event, zone) for event in sorted(events, key=lambda each: event_order(each, zone))]}
 
@@ -216,9 +247,122 @@ class Helper:
         self.changed("accounts", "calendars", "events")
         return {}
 
+    def start_sync(self, _request=None):
+        lock = ReadLock(prepare_folder(self.folder))
+        try:
+            lock.__enter__()
+        except Busy:
+            return {"started": False}
+        self.background(self._sync, lock)
+        return {"started": True}
+
+    def open_link(self, request):
+        with Store(self.folder) as store:
+            event = store.find(self._value(request, "key", str))
+        if event is None:
+            raise RequestError("not_found", "This event no longer exists.")
+        if event["link"] is None:
+            raise RequestError("bad_link", "This event has no link that can be opened.")
+        try:
+            browser = subprocess.Popen(["xdg-open", event["link"]], env=host_environment(), start_new_session=True,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except FileNotFoundError:
+            raise RequestError("missing_program", "xdg-open is missing. Install the xdg-utils package.") from None
+        # Without a wait, the ended program would stay as a zombie.
+        threading.Thread(target=browser.wait, daemon=True).start()
+        return {}
+
+    # Background work
+
+    def background(self, work, *arguments):
+        """Run a read beside the requests. The thread is a daemon, so a slow answer never delays the end."""
+        def run():
+            try:
+                work(*arguments)
+            except Exception as exc:
+                print(f"background work failed: {type(exc).__name__}", file=sys.stderr)
+            finally:
+                with self.state_lock:
+                    self.threads.discard(thread)
+                self.wake.set()
+        thread = threading.Thread(target=run, daemon=True)
+        with self.state_lock:
+            self.threads.add(thread)
+        thread.start()
+        self.wake.set()
+
+    def _sync(self, lock):
+        try:
+            self.sync.run()
+        finally:
+            lock.__exit__()
+
+    def _load(self, due):
+        if self.sync.load(due):
+            # The connection is back, so the other months and accounts can be read too.
+            self.start_sync()
+
+    def notice(self, what):
+        """Let the watcher push `changed`, even when the database stayed the same."""
+        with self.state_lock:
+            self.noticed.add(what)
+        self.wake.set()
+
+    def watch(self):
+        """Push `changed` and `status` until close(), also for changes made by other processes."""
+        marks = status = None
+        while not self.stop.is_set():
+            try:
+                with Store(self.folder) as store:
+                    version = None
+                    while not self.stop.is_set():
+                        with self.state_lock:
+                            noticed, self.noticed = self.noticed, set()
+                        latest = store.data_version()
+                        if latest != version:
+                            # The version also moves when a commit changed nothing that the window shows.
+                            version, before, marks = latest, marks or {}, store.marks()
+                            noticed |= {what for what in before if before[what] != marks[what]}
+                        if noticed:
+                            self.changed(*sorted(noticed))
+                        current = self.status(store)
+                        if self.greeted and current != status:
+                            status = current
+                            self.emit(status)
+                        self.wake.wait(CHECK_SECONDS)
+                        self.wake.clear()
+            except (StoreError, OSError, sqlite3.Error) as exc:
+                print(f"watching the database failed: {type(exc).__name__}", file=sys.stderr)
+                self.notice("events")
+                self.stop.wait(WATCH_RETRY_SECONDS)
+
+    def status(self, store):
+        active = [row for row in store.accounts() if row["state"] == "active"]
+        problems = [row["problem"] for row in active]
+        synced = [row["synced_at"] for row in active if row["synced_at"] and not row["attention"]]
+        with self.state_lock:
+            syncing = bool(self.threads)
+        return {"event": "status", "syncing": syncing,
+                # One account that answered proves that there is a connection.
+                "offline": "offline" in problems and None not in problems,
+                "synced_at": model.local_minute(min(synced), model.local_zone()) if synced else None,
+                **store.edit_counts(), "sign_in": [row["id"] for row in active if row["attention"]]}
+
+    def close(self):
+        """End the background work. A request that is still waiting for an answer is left behind."""
+        with self.output_lock:
+            self.stop.set()
+        self.wake.set()
+        deadline = time.monotonic() + CLOSE_SECONDS
+        with self.state_lock:
+            threads = list(self.threads)
+        for thread in threads:
+            thread.join(max(0, deadline - time.monotonic()))
+
 
 def serve(helper, stream):
     """Answer requests until the stream ends."""
+    threading.Thread(target=helper.watch, daemon=True).start()
     with ThreadPoolExecutor(WORKERS) as pool:
         while line := stream.readline(MAX_LINE):
             if not line.endswith(b"\n") and len(line) == MAX_LINE:
@@ -226,10 +370,11 @@ def serve(helper, stream):
                     pass
                 line = b""
             pool.submit(helper.answer, line)
+    helper.close()
 
 
 def main():
-    serve(Helper(data_folder(), Goa(), sys.stdout.buffer), sys.stdin.buffer)
+    serve(Helper(data_folder(), Goa(), sys.stdout.buffer, ADDRESSES), sys.stdin.buffer)
 
 
 if __name__ == "__main__":
