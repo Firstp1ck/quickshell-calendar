@@ -73,6 +73,9 @@ class FileTest(IcalCase):
         text = ics("UID:1", "DTSTART:20260302T080000Z", "X_ODD:1", "no line", "SUMMARY;x:y", "SUMMARY:Lunch")
         found = ical.Entry(text.encode())
         self.assertEqual((found.master.text("SUMMARY"), ical.write(found.calendar)), ("Lunch", text.encode()))
+        for line in ("RRULE;FREQ=DAILY", 'EXDATE;TZID="x:20260302T080000', "RECURRENCE-ID"):
+            with self.assertRaises(ValueError):
+                ical.Entry(ics("UID:1", "DTSTART:20260302T080000Z", line).encode())
 
 
 class TimeTest(IcalCase):

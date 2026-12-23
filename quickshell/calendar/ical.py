@@ -12,6 +12,8 @@ PLACES = {"title": "SUMMARY", "location": "LOCATION", "notes": "DESCRIPTION"}
 FORMS = {"location": ("GEO", "X-APPLE-STRUCTURED-LOCATION"), "notes": ("X-ALT-DESC",)}
 POPUPS = ("DISPLAY", "AUDIO")
 REPEATING = ("RRULE", "RDATE", "EXDATE", "EXRULE")
+# Without one of these lines an event would be shown at a wrong time.
+NEEDED = (*REPEATING, "RECURRENCE-ID", "DTSTART", "DTEND", "DURATION", "STATUS", "BEGIN", "END")
 SECOND, MINUTE, DAY = timedelta(seconds=1), timedelta(minutes=1), timedelta(days=1)
 # A small file with a rule for every second would fill the memory.
 TIMES_A_DAY = 24
@@ -27,7 +29,7 @@ class Unknown(ValueError):
 class Line:
     """One content line. Its text stays as it came until it is replaced as a whole.
 
-    A line with a mistake has no name. It is kept, and otherwise ignored.
+    A line with a mistake has no name. It is kept, and otherwise ignored unless the times depend on it.
     """
 
     def __init__(self, text):
@@ -42,6 +44,8 @@ class Line:
         if text[position:position + 1] == ":":
             self.name, self.parameters = name[0].upper(), parameters
             self.head, self.value = text[name.end():position], text[position + 1:]
+        elif name[0].upper() in NEEDED:
+            raise ValueError("a line with a mistake")
 
 
 class Component:
