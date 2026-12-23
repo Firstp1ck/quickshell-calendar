@@ -204,8 +204,16 @@ class Sync:
 
     def read_series(self, account, calendar_id, series_id):
         """The series itself, or None when it was cancelled."""
+        provider = self._provider(account)
         try:
-            return self._provider(account).series(calendar_id, series_id)
+            series = provider.series(calendar_id, series_id)
+            if series and series["reminders"] is None:
+                try:
+                    series["reminders"] = provider.default_reminders(calendar_id)
+                except ProviderError as error:
+                    # Without the status, which would say that the series is gone.
+                    raise ProviderError(error.code) from None
+            return series
         except (Replaced, Stopped):
             raise ProviderError("offline") from None
 

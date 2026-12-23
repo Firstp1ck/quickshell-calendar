@@ -178,7 +178,7 @@ class Sender:
             return False
         return found["version"] == entry["base_version"] \
             or all(found[name] == base[name] for name in (*model.TEXTS, "all_day", "starts", "ends")) \
-            and (base["reminders"] is None or found["reminders"] == base["reminders"]) \
+            and (found["reminders"] == base["reminders"] or base["reminders"] is None and "reminders" not in wanted) \
             and (base["guests"] > 0 or found["guests"] == 0)
 
 
