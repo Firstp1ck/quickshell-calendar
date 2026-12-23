@@ -11,6 +11,7 @@ FocusScope {
     property var event: null
     property string calendarName
     property string accountLabel
+    property string provider
     // The question at the bottom: "edit", "delete", "discard", "loading" or "delete-series".
     property string asking: ""
     property var series: null // the loaded series that "delete-series" is about
@@ -25,6 +26,12 @@ FocusScope {
 
     readonly property var edit: event?.edit ?? null
     readonly property bool comparing: edit?.state === "conflict" && !!edit.theirs
+    // Who hears of keeping the user's version. Google does not tell guests about a reminder.
+    readonly property string conflictWarning: {
+        if (!comparing || !edit.choices.some(each => ["keep_mine", "delete_anyway"].includes(each))) return ""
+        const quiet = provider === "google" && edit.operation === "update" && edit.changed.every(name => name === "reminders")
+        return quiet ? "" : Words.guestText(edit.theirs)
+    }
     readonly property var questions: ({
         "edit": {text: "Change this date or the whole series?", answers: [["", "Cancel"], ["edit-series", "Whole series"], ["edit-date", "This date"]]},
         "delete": event && Words.hasDates(event)
@@ -250,7 +257,17 @@ FocusScope {
             text: "Open in browser"
             onClicked: view.linkRequested(view.event)
         }
-        Item { Layout.fillWidth: true }
+        LabelText {
+            objectName: "conflictWarning"
+            Layout.fillWidth: true
+            Layout.leftMargin: view.theme.unit
+            Layout.rightMargin: view.theme.unit
+            horizontalAlignment: Text.AlignRight
+            text: view.conflictWarning
+            wrapMode: Text.Wrap
+            font.pixelSize: view.theme.small
+            color: view.theme.warning
+        }
         Repeater {
             model: view.edit?.state === "conflict" ? view.edit.choices : []
             ActionButton {

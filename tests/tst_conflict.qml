@@ -116,6 +116,34 @@ Item {
             click("choice-keep_theirs")
             compare(asked("resolve_conflict")[1].shown_version, "3")
         }
+        function test_guests_are_named_before_the_choice_data() {
+            return [
+                {tag: "keep mine", guests: 3, text: "3 guests will be notified."},
+                {tag: "delete anyway", guests: 1, edit: {operation: "delete", changed: [], choices: ["delete_anyway", "keep_theirs"]}, provider: "google", text: "1 guest will be notified."},
+                {tag: "nobody", guests: 0, text: ""},
+                {tag: "unknown", text: ""},
+                {tag: "only reminders at Google", guests: 3, edit: {changed: ["reminders"]}, provider: "google", text: ""},
+                {tag: "only reminders at Microsoft", guests: 3, edit: {changed: ["reminders"]}, text: "3 guests will be notified."},
+                {tag: "reminders and more at Google", guests: 3, edit: {changed: ["reminders", "title"]}, provider: "google", text: "3 guests will be notified."}
+            ]
+        }
+        function test_guests_are_named_before_the_choice(data) {
+            const google = fixtures.accounts.reply.accounts.find(each => each.provider === "google").account
+            change("Workshop with Bern", event => {
+                if (data.provider) event.account = google
+                Object.assign(event.edit, data.edit)
+                Object.assign(event.edit.theirs, {guests: data.guests})
+            })
+            open("Workshop with Bern")
+            compare(part("conflictWarning").text, data.text)
+        }
+        function test_refused_choice_says_why() {
+            open("Workshop with Bern")
+            click("choice-keep_mine")
+            answer("resolve_conflict", {ok: false, code: "view_only", message: "Only the organizer can change this event."})
+            compare([app.page, app.notices[0].text], ["event", "Only the organizer can change this event."])
+            verify(shown("choice-keep_mine"))
+        }
         function test_deleted_elsewhere() {
             open("Safety training, part 1")
             verify(shown("discard") && !shown("choice-keep_mine") && !part("version-title"))
