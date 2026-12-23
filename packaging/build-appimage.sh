@@ -114,6 +114,7 @@ done < <(find "$app/usr/lib" "$app/usr/qml" "$app/usr/plugins" -type f -print0)
 "$deploy" --appdir "$app" --executable "$app/usr/bin/qs" --executable "$app/usr/bin/python3.12" "${args[@]}" \
     --desktop-file "$app/quickshell-calendar.desktop" --icon-file "$app/quickshell-calendar.svg" \
     --custom-apprun "$repo/packaging/AppRun"
+[[ -z $(find "$app/usr" -name 'libwayland-client.so*') ]] || { echo 'libwayland-client has to come from the host' >&2; exit 1; }
 python3 "$repo/packaging/collect-notices.py" "$app" "$output" "$work/quickshell" "$qt_version" "$qt"
 version=$(PYTHONPATH="$repo/quickshell/calendar" python3 -c 'from version import __version__; print(__version__)')
 export OUTPUT="$output/Quickshell_Calendar-$version-x86_64.AppImage" ARCH=x86_64

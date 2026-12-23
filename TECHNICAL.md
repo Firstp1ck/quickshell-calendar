@@ -113,7 +113,7 @@ Know these limits before you edit:
 - Notes with formatting lose it when you change the notes. Notes that hold the details
   of an online meeting are view-only.
 - A new Microsoft event with a lost answer is searched for only around its start. If it
-  was moved more than a day by then, it is not found, and the calendar asks you what to do.
+  was moved more than two days by then, it is not found, and the calendar asks you what to do.
 
 ## Reminders
 
