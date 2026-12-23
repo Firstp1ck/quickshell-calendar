@@ -217,7 +217,7 @@ Sent after `hello` and whenever a value changes.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `syncing` | true or false | Reading or sending right now |
-| `offline` | true or false | The last attempt found no connection for any account that was tried, apart from those that need a new sign-in. A refusal by a provider proves a connection. |
+| `offline` | true or false | The last attempt found no connection for any account. Any answer of a provider, also a refusal, proves a connection. An account whose sign-in GNOME Online Accounts reports as expired says nothing about it. |
 | `synced_at` | local moment or null | End of the last complete sync. With several accounts the oldest one, without those that need a new sign-in. |
 | `waiting` | number | Edits in the states `waiting` and `sending` |
 | `held`, `failed`, `conflicts` | number | Edits in these states |
