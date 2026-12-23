@@ -542,6 +542,15 @@ class ProblemTest(SendCase):
         self.sync.send()
         self.assertEqual((self.edits(), len(self.fake.writes)), ([("failed", "unclear", "create")], 2))
 
+    def test_a_lookup_right_after_the_repeat_does_not_repeat_again(self):
+        self.lost(MICROSOFT)
+        self.sync.send()
+        self.press_send()
+        self.fake.fault(method="POST", status=503)
+        for state in ("waiting", "provider_error"), ("failed", "unclear"):
+            self.sync.send()
+            self.assertEqual((self.edits(), len(self.fake.writes)), ([(*state, "create")], 2))
+
     def test_a_delete_before_the_repeat_leaves(self):
         key = self.lost(GOOGLE)
         self.take_writes()

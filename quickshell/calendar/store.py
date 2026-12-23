@@ -288,10 +288,12 @@ class Store:
     # Programs outside the window: hover timeline and reminders
 
     def upcoming(self, first, end, zone):
-        """The events of range() that will take place: without waiting deletes and without inactive accounts."""
+        """The events of range() that will take place: not those deleted here or elsewhere, or of inactive accounts."""
         active = {row["id"] for row in self.accounts() if row["state"] == "active"}
-        return [event for event in self.range(first, end, zone)[0] if event["account_id"] in active
-                and not (event["entry"] and (event["entry"]["operation"] == "delete" or event["entry"]["then_delete"]))]
+        gone = lambda entry: entry["operation"] == "delete" or entry["then_delete"] \
+            or entry["state"] == "conflict" and entry["theirs"] is None
+        return [event for event in self.range(first, end, zone)[0]
+                if event["account_id"] in active and not (event["entry"] and gone(event["entry"]))]
 
     def unclaimed(self, event, minutes):
         """Those of the reminder times `minutes` that were not claimed yet for this start of the event."""

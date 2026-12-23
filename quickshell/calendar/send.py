@@ -108,7 +108,11 @@ class Sender:
         except ProviderError as error:
             # Ask at once what became of it. A request that arrives later still finds the ID or version used up.
             if not not_applied(error) or error.status in (404, 409, 410, 412):
-                return self._check(entry, True)
+                entry = self._check(entry, True)
+                if entry and repeated:
+                    # Either request may still arrive, so a third one is left to a later pass or the user.
+                    raise ProviderError("provider_error")
+                return entry
             return self._refused(entry, error, repeated)
         self._finish(entry, event)
         return None

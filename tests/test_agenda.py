@@ -74,9 +74,11 @@ class TimelineTest(AgendaCase):
 
     def test_waiting_edits_show_and_hidden_things_do_not(self):
         self.seed(event("a", "2026-03-10T15:00:00Z", "2026-03-10T16:00:00Z", "Old"),
-                  event("b", "2026-03-10T16:00:00Z", "2026-03-10T17:00:00Z", "Deleted"))
+                  event("b", "2026-03-10T16:00:00Z", "2026-03-10T17:00:00Z", "Deleted"),
+                  event("c", "2026-03-10T16:00:00Z", "2026-03-10T17:00:00Z", "Deleted elsewhere"))
         self.update(1, "a", title="New", start_time="17:00", end_time="18:00")
         self.delete(2, "b")
+        self.deleted_elsewhere(4, "c")
         self.create(3, new_event("2026-03-10T17:00:00Z", "2026-03-10T18:00:00Z", "Waiting"))
         self.assertEqual(self.shown(), ["Today   17:00 New", "        18:00 Waiting"])
         self.switch_off()

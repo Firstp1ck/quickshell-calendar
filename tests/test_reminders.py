@@ -131,14 +131,16 @@ class EditTest(ReminderCase):
         self.assertEqual(self.at("2026-03-10T13:50"), ["Lunch"])
 
     def test_no_reminder_for_what_is_hidden_deleted_or_switched_off(self):
-        for name, change in (("deleted", lambda: self.delete(1, "e1")), ("hidden", self.hide), ("switched off", self.switch_off)):
+        for name, change in (("deleted", lambda: self.delete(1, "e1")),
+                             ("deleted elsewhere", lambda: self.deleted_elsewhere(1, "e1")),
+                             ("hidden", self.hide), ("switched off", self.switch_off)):
             with self.subTest(name):
                 self.setUp()
                 self.seed(event("e1", *NOON, reminders=[10]))
                 self.create(9, new_event(*NOON, reminders=[10]))
                 self.assertEqual(len(self.at("2026-03-10T10:00")), 0)
                 change()
-                self.assertEqual(self.at("2026-03-10T11:50"), ["Hike"] if name == "deleted" else [])
+                self.assertEqual(self.at("2026-03-10T11:50"), ["Hike"] if "deleted" in name else [])
 
     def test_a_waiting_new_event_reminds_with_its_own_time_only(self):
         self.seed()

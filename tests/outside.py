@@ -75,6 +75,13 @@ class OutsideCase(unittest.TestCase):
     def delete(self, number, event_id):
         self._edit("queue_delete", number, event_id)
 
+    def deleted_elsewhere(self, number, event_id):
+        """A changed event whose send found that it was deleted elsewhere."""
+        self.update(number, event_id, title="Brunch")
+        with Store(self.folder) as store, SendLock(self.folder) as lock:
+            store.claim(operation(number), lock)
+            store.conflict(operation(number), lock, None)
+
     def _edit(self, method, number, event_id, *changes):
         with Store(self.folder) as store:
             key = model.key(ANNA_ID, "home", event_id)
