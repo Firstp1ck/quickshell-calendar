@@ -173,7 +173,9 @@ class Sender:
     @staticmethod
     def _unchanged(entry, found):
         """Whether the event still has everything the user saw, so that at most its version moved."""
-        base = entry["base"]
+        base, wanted = entry["base"], entry["wanted"] or {}
+        if model.protection(found, wanted):
+            return False
         return found["version"] == entry["base_version"] \
             or all(found[name] == base[name] for name in (*model.TEXTS, "all_day", "starts", "ends")) \
             and (base["reminders"] is None or found["reminders"] == base["reminders"]) \

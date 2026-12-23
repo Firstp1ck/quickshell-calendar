@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "quickshell/calendar")]
 from locks import SendLock
 import model
+from store import Refused
 from test_send import APRIL, BOTH, CALENDARS, GOOGLE, MARCH, MICROSOFT, WINDOWS, SendCase
 from test_sync import ZONE
 
@@ -76,6 +77,41 @@ class ConflictTest(SendCase):
                 self.assertEqual((self.edits()[0][0], self.take_writes()), ("conflict", [("PATCH", 412)]))
                 self.resolve("keep_mine")
                 self.assertEqual((self.edits(), self.take_writes()), ([], [("PATCH", 200)]))
+
+    def test_protection_found_later_is_a_conflict(self):
+        meeting, locked = {"isOnlineMeeting": True}, {"locked": True}
+        other = {"isOrganizer": False}
+        for provider, now, wanted, method in (
+                (MICROSOFT, meeting, {"notes": "Mine"}, "PATCH"), (MICROSOFT, other, {"title": "Brunch"}, "PATCH"), (MICROSOFT, other, None, None),
+                (GOOGLE, locked, {"title": "Brunch"}, "PATCH"), (GOOGLE, locked, None, "DELETE")):
+            with self.subTest(provider=provider, now=now, wanted=wanted):
+                event_id, key = self.opened(provider)
+                if wanted:
+                    self.change(key, **wanted)
+                else:
+                    self.delete(key)
+                self.elsewhere(provider, event_id, **now)
+                self.take_writes()
+                self.sync.send()
+                self.assertEqual((self.edits()[0][0], self.take_writes()), ("conflict", [(method, 412)] if method else []))
+                with self.assertRaises(Refused) as caught:
+                    self.resolve("keep_mine" if wanted else "delete_anyway")
+                self.assertEqual((caught.exception.code, self.edits()[0][0]), ("view_only", "conflict"))
+                self.resolve("keep_theirs")
+                self.assertEqual((self.edits(), self.take_writes()), ([], []))
+
+    def test_a_meeting_keeps_its_notes_but_not_its_title(self):
+        event_id, key = self.opened(MICROSOFT, isOnlineMeeting=True)
+        self.change(key, title="Brunch")
+        # The window does not offer this, but the edit that waits would take it along.
+        self.change(key, notes="Mine")
+        self.sync.send()
+        self.assertEqual((self.edits()[0][0], self.fake.writes), ("conflict", []))
+        self.resolve("keep_theirs")
+        self.change(key, title="Brunch")
+        self.elsewhere(MICROSOFT, event_id, colorId="3")
+        self.sync.send()
+        self.assertEqual((self.edits(), self.titles_at(MICROSOFT)), ([], ["Brunch"]))
 
     def test_an_event_changed_before_its_delete(self):
         for provider, change in ((GOOGLE, {"summary": "Lunch with Tim"}), (MICROSOFT, {"subject": "Lunch with Tim"})):

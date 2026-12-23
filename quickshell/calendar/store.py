@@ -807,10 +807,8 @@ class Store:
 
     def _open(self, operation_id, key, event, scope, operation, wanted):
         place = self._writable(event["calendar_id"])
-        if event["view_only"]:
-            raise Refused("view_only", model.VIEW_ONLY[event["view_only"]])
-        if wanted and "notes" in wanted and event["notes_view_only"]:
-            raise Refused("view_only", model.VIEW_ONLY[event["notes_view_only"]])
+        if reason := model.protection(event, wanted):
+            raise Refused("view_only", model.VIEW_ONLY[reason])
         _check_reminders(place["provider"], wanted or {})
         base = {name: event[name] for name in model.EVENT_FIELDS}
         series = self._series_of((place["account_id"], place["provider_calendar_id"]), base, scope)
@@ -875,6 +873,8 @@ class Store:
                              operation="create", create_id=new_operation_id, provider_event_id=None,
                              base=None, base_version=None, wanted={**fields, **wanted, "repeat": None},
                              state="waiting", code=None, message=None)
+            if choice in ("keep_mine", "delete_anyway") and wanted != {} and (reason := model.protection(theirs, wanted)):
+                raise Refused("view_only", model.VIEW_ONLY[reason])
             else:
                 self._update(entry, base=theirs, base_version=theirs["version"], wanted=wanted, theirs=None,
                              state="waiting", code=None, message=None)

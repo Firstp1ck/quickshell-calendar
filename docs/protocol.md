@@ -197,7 +197,7 @@ Field: `key` of one date of the series. Reads the series from the provider. Repl
 
 ### `resolve_conflict` (wave 3)
 
-Fields: `operation_id`, `choice`, `shown_version` (`theirs.version`, or null when `theirs` was null), and `new_operation_id`, a new operation ID for `create_again`, otherwise null. The reply has no more fields.
+Fields: `operation_id`, `choice`, `shown_version` (`theirs.version`, or null when `theirs` was null), and `new_operation_id`, a new operation ID for `create_again`, otherwise null. Fails with `view_only` when the version found cannot be changed, or not its notes and the edit writes them; `keep_theirs` and `discard_edit` still work. The reply has no more fields.
 
 ### `discard_edit` (wave 3)
 

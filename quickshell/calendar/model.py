@@ -96,6 +96,11 @@ def instant(text):
     return moment.replace(microsecond=0)
 
 
+def protection(event, wanted):
+    """Why an edit of `event` that writes the `wanted` fields is not allowed, or None. A delete has no wanted fields."""
+    return event["view_only"] or (event["notes_view_only"] if wanted and "notes" in wanted else None)
+
+
 def now():
     return utc_text(datetime.now(timezone.utc))
 
