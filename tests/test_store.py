@@ -513,6 +513,34 @@ class ReadTest(StoreCase):
         self.assertEqual(self.titles("2026-03-01", "2026-03-20"), ["Lunch"])
         self.assertIn((HOME, MARCH), self.store.unread([MARCH]))
 
+    def test_old_months_are_read_again(self):
+        self.store.replace_months(HOME, [MARCH], [], self.store.calendar_revision(HOME), "2026-03-09T08:00:00Z")
+        self.assertNotIn((HOME, MARCH), self.store.unread([MARCH], "2026-03-09T08:00:00Z"))
+        self.assertIn((HOME, MARCH), self.store.unread([MARCH], "2026-03-09T08:00:01Z"))
+
+    def test_marks_tell_what_another_connection_changed(self):
+        self.read(MARCH, event())
+        with Store(self.folder) as other:
+            version, marks = other.data_version(), other.marks()
+
+            def differs():
+                nonlocal marks
+                before, marks = marks, other.marks()
+                return {what for what in marks if marks[what] != before[what]}
+            self.assertEqual(other.data_version(), version)
+            self.store.apply_accounts([ANNA])
+            self.assertNotEqual(other.data_version(), version)
+            self.assertEqual(differs(), set())
+            self.read(MARCH, event())
+            self.assertEqual(differs(), {"events"})
+            self.store.set_calendar_visible(HOME, False)
+            self.assertEqual(differs(), {"events", "calendars"})
+            self.update(operation(1), self.find(), {"title": "Brunch"})
+            self.assertEqual(differs(), {"events", "accounts"})
+            self.store.record_sync(ANNA_ID, "sign_in_needed")
+            self.assertEqual(differs(), {"accounts"})
+        self.assertTrue(self.store.accounts()[0]["attention"])
+
     def test_coverage(self):
         coverage = lambda first, end: self.store.range(first, end, ZONE)[1]
         self.assertEqual(coverage("2026-03-01", "2026-04-01"), {"complete": False, "read_at": None})

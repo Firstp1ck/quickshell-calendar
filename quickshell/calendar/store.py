@@ -240,6 +240,28 @@ class Store:
     def _all(self, query, *values):
         return [dict(row) for row in self.db.execute(query, values)]
 
+    # Noticing changes
+
+    def data_version(self):
+        """A number that differs when another connection changed the database since the last call."""
+        return self._one("PRAGMA data_version")["data_version"]
+
+    def marks(self):
+        """For each kind of data the window shows, a value that differs when it has to be asked for again."""
+        with self._snapshot():
+            outbox = self._all("SELECT operation_id, account_id, state, code, needs_send, updated_at FROM outbox ORDER BY 1")
+            calendars = self._all("""SELECT calendar.id, name, writable, main, visible, state FROM calendar
+                JOIN account ON account.id = account_id ORDER BY 1""")
+            # Storing a read and queueing or finishing an edit give the calendar a new revision.
+            revisions = self._all("SELECT id, revision, writable, visible FROM calendar ORDER BY 1")
+            return {"events": (revisions, outbox), "calendars": calendars, "accounts": (self.accounts(), outbox)}
+
+    def edit_counts(self):
+        return self._one("""SELECT count(*) FILTER (WHERE state = 'sending' OR state = 'waiting' AND NOT needs_send) AS waiting,
+            count(*) FILTER (WHERE state = 'waiting' AND needs_send) AS held,
+            count(*) FILTER (WHERE state = 'failed') AS failed, count(*) FILTER (WHERE state = 'conflict') AS conflicts
+            FROM outbox""")
+
     # Accounts and calendars
 
     def accounts(self):
@@ -354,11 +376,11 @@ class Store:
     def record_sync(self, account_id, problem=None):
         """Store the end of a sync pass: its time when it succeeded, otherwise a problem code."""
         with self._write():
-            self.db.execute("""UPDATE account SET problem = ?1, synced_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE synced_at END
-                WHERE id = ?3""", (problem, model.now(), account_id))
+            self.db.execute("""UPDATE account SET problem = ?1, synced_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE synced_at END,
+                attention = attention OR ?1 IS 'sign_in_needed' WHERE id = ?3""", (problem, model.now(), account_id))
 
     def calendars(self):
-        return self._all("""SELECT calendar.id, account_id, name, color, writable, main, visible, state,
+        return self._all("""SELECT calendar.id, account_id, provider_calendar_id, name, color, writable, main, visible, state,
                 (SELECT max(read_at) FROM coverage WHERE calendar_id = calendar.id) AS read_at
             FROM calendar JOIN account ON account.id = account_id
             WHERE present ORDER BY label, account_id, main DESC, name, calendar.id""")
@@ -452,14 +474,15 @@ class Store:
         self.db.execute("DELETE FROM event_month WHERE event_key = ?", (key,))
         self.db.executemany("INSERT INTO event_month VALUES (?, ?)", [(key, month) for month in months])
 
-    def unread(self, months):
-        """Shown calendars and months that were never read, or have to be read again."""
+    def unread(self, months, before=""):
+        """Shown calendars and months that were never read, not since `before`, or have to be read again."""
         found = []
         for month in months:
             found += [(row["id"], month) for row in self._all("""SELECT calendar.id FROM calendar
                 JOIN account ON account.id = account_id
                 LEFT JOIN coverage ON calendar_id = calendar.id AND month = ?
-                WHERE state = 'active' AND visible AND (read_at IS NULL OR stale) ORDER BY calendar.id""", month)]
+                WHERE state = 'active' AND visible AND (read_at IS NULL OR stale OR read_at < ?) ORDER BY calendar.id""",
+                                                             month, before)]
         return found
 
     def range(self, first, end, zone):
@@ -568,6 +591,12 @@ class Store:
         """Whether a stored event is the one an unconfirmed create made at the provider."""
         same_place = all(event[name] == entry[name] for name in ("account_id", "provider_calendar_id"))
         return same_place and entry["create_id"] in (event["create_id"], event["provider_event_id"], event["series_id"])
+
+    def unconfirmed_series(self, calendar_id):
+        """The create IDs of new repeating events that may have reached the provider."""
+        return {row["create_id"] for row in self._all("""SELECT create_id FROM outbox
+            JOIN calendar USING (account_id, provider_calendar_id)
+            WHERE calendar.id = ? AND operation = 'create' AND json_extract(sent, '$.repeat') IS NOT NULL""", calendar_id)}
 
     # Outbox: what the user asks for
 
