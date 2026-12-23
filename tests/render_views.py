@@ -60,7 +60,7 @@ SCENES = {
     "conflict-long": "longConflict(); open('Workshop with Bern')",
     "editor-new": "app.addEvent('2026-03-12')",
     "editor-new-all-day": "app.addEvent('2026-03-12', '')",
-    "editor-new-repeats": "app.addEvent('2026-03-12', '18:00'); type('edit-title', 'Choir'); pickValue('repeat', 'week'); type('until', '2026-06-25')",
+    "editor-new-repeats": "app.addEvent('2026-03-12', '18:00'); type('edit-title', 'Choir'); pickValue('repeat', 'week'); type('until', '2026-06-25'); type('edit-location', 'Parish hall')",
     "editor-reminder-list": "app.addEvent('2026-03-12', '18:00'); type('edit-title', 'Choir'); click('reminder')",
     "editor-change": "edit('Quarter planning')",
     "editor-guests-notes": "edit('Dinner with Lea'); type('edit-notes', 'Bring the photos and the game')",
