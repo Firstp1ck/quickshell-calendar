@@ -16,6 +16,7 @@
       "start_time": null,
       "end_date": "2026-03-28",
       "end_time": null,
+      "reminders": null,
       "repeat": {"every": "year", "until": null}
     },
     "seen": null

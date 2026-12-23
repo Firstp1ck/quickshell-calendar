@@ -87,7 +87,7 @@ class ProtocolTest(unittest.TestCase):
         text, flag, number, nothing = str, bool, int, type(None)
         event = {"key": text, "calendar": (text, nothing), "account": text, "color": text, "version": text, "title": text,
                  "location": text, "notes": text, "all_day": flag, "start_date": text, "start_time": (text, nothing),
-                 "end_date": text, "end_time": (text, nothing), "repeat": (dict, nothing), "series": flag,
+                 "end_date": text, "end_time": (text, nothing), "reminders": (list, nothing), "repeat": (dict, nothing), "series": flag,
                  "notes_formatted": flag, "guests": number, "organizer": (text, nothing), "link": flag,
                  "view_only": (dict, nothing), "notes_view_only": (dict, nothing), "edit": (dict, nothing)}
         edit = {"operation_id": text, "operation": text, "scope": text, "state": text, "code": (text, nothing),
@@ -103,7 +103,7 @@ class ProtocolTest(unittest.TestCase):
                     self.check(each["edit"], edit)
                     theirs = each["edit"]["theirs"]
                     if theirs:
-                        self.check(theirs, {name: event[name] for name in ("version", *model.TEXTS, *model.LOCAL_TIMES)})
+                        self.check(theirs, {name: event[name] for name in ("version", *model.TEXTS, *model.LOCAL_TIMES, "reminders")})
 
     def check(self, value, shape):
         self.assertEqual(set(value), set(shape))

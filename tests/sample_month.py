@@ -55,15 +55,15 @@ def confirmed():
         HOME: [
             event("ski", "2026-02-27", "2026-03-04", "Ski week", location="Davos"),
             event("night", utc("03-06", "21:00"), utc("03-07", "01:00"), "Night train to Hamburg"),
-            event("dentist", utc("03-11", "14:00"), utc("03-11", "14:45"), "Dentist", location="Bahnhofstrasse 1"),
+            event("dentist", utc("03-11", "14:00"), utc("03-11", "14:45"), "Dentist", location="Bahnhofstrasse 1", reminders=[30]),
             event("dinner", utc("03-13", "18:00"), utc("03-13", "21:00"), "Dinner with Lea", guests=2,
-                  notes="Bring the <b>photos</b>", notes_formatted=True),
+                  notes="Bring the <b>photos</b>", notes_formatted=True, reminders=[10, 45]),
             event("library", "2026-03-18", "2026-03-19", "Return library books"),
             event("parcel", utc("03-20", "09:00"), utc("03-20", "09:30"), "Pick up parcel"),
             event("run", "2026-03-29T00:30:00Z", "2026-03-29T01:30:00Z", "Night run"),
         ],
         FAMILY: [
-            event("birthday", "2026-03-10", "2026-03-11", "Birthday Tim"),
+            event("birthday", "2026-03-10", "2026-03-11", "Birthday Tim", reminders=[-540]),
             event("concert", utc("03-10", "18:30"), utc("03-10", "20:30"), "School concert"),
             event("easter", "2026-04-03", "2026-04-07", "Easter weekend"),
         ],
@@ -74,7 +74,7 @@ def confirmed():
             event("interview", utc("03-10", "09:15"), utc("03-10", "09:45"), "Interview",
                   view_only="other_organizer", organizer="Jonas Keller", guests=4),
             event("budget", utc("03-12", "13:00"), utc("03-12", "14:00"), "Budget draft", location="Room 1"),
-            event("workshop", utc("03-17", "08:00"), utc("03-17", "16:00"), "Workshop", location="Room 5"),
+            event("workshop", utc("03-17", "08:00"), utc("03-17", "16:00"), "Workshop", location="Room 5", reminders=[15]),
             event("training", utc("03-24", "12:00"), utc("03-24", "15:00"), "Safety training"),
         ],
         MATCHES: [
@@ -123,9 +123,9 @@ def _queue_edits(store):
 
     course = {"title": "Pottery course", "location": "Studio 3", "notes": "", "all_day": False,
               "starts": utc("03-19", "17:00"), "ends": utc("03-19", "19:00"), "zone": ZONE,
-              "repeat": {"every": "week", "until": "2026-05-28"}}
+              "repeat": {"every": "week", "until": "2026-05-28"}, "reminders": None}
     store.queue_create(CREATE, HOME, course)
-    update(UPDATE, *opened(home, "dentist"), start_time="16:00", end_time="16:45")
+    update(UPDATE, *opened(home, "dentist"), start_time="16:00", end_time="16:45", reminders=[60])
     store.queue_delete(DELETE, *opened(home, "library"), ZONE)
     update(FAILED, *opened(office, "budget"), title="Budget 2027")
     update(CONFLICT, *opened(office, "workshop"), title="Workshop with Bern", location="Room 7")
@@ -133,11 +133,11 @@ def _queue_edits(store):
     with SendLock(store.folder) as lock:
         sending(FAILED, lock)
         store.fail(FAILED, lock, "refused", "The provider refused this change.")
-        theirs = event("workshop", utc("03-17", "09:00"), utc("03-17", "16:00"), "Workshop day", location="Room 6")
+        theirs = event("workshop", utc("03-17", "09:00"), utc("03-17", "16:00"), "Workshop day", location="Room 6", reminders=[30])
         sending(CONFLICT, lock)
         store.conflict(CONFLICT, lock, {**theirs, "version": '"workshop-2"'})
         sending(GONE, lock)
         store.conflict(GONE, lock, None)
     handover = {"title": "Handover", "location": "", "notes": "", "all_day": False, "starts": utc("03-25", "10:00"),
-                "ends": utc("03-25", "11:00"), "zone": ZONE, "repeat": None}
+                "ends": utc("03-25", "11:00"), "zone": ZONE, "repeat": None, "reminders": [60]}
     store.queue_create(HELD, FORMER, handover)

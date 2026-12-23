@@ -14,7 +14,8 @@ ZURICH = "Europe/Zurich"
 
 def fields(**changes):
     return {"title": "Lunch", "location": "", "notes": "", "all_day": False, "start_date": "2026-03-10",
-            "start_time": "12:00", "end_date": "2026-03-10", "end_time": "13:00", "repeat": None, **changes}
+            "start_time": "12:00", "end_date": "2026-03-10", "end_time": "13:00", "repeat": None,
+            "reminders": None, **changes}
 
 
 def timed(starts, ends, **more):
@@ -28,7 +29,8 @@ def days(starts, ends):
 def opened(event, zone=ZURICH):
     """The event as the editor gets it."""
     return {**{name: event[name] for name in model.TEXTS}, **model.local_times(event, zone), "repeat": None,
-            **{name: event[name] for name in ("version", "guests", "organizer", "notes_formatted", "view_only", "notes_view_only")}}
+            **{name: event[name] for name in ("version", "guests", "organizer", "notes_formatted", "view_only", "notes_view_only",
+                                             "reminders")}}
 
 
 class ZoneTest(unittest.TestCase):
@@ -110,7 +112,9 @@ class EditorTest(unittest.TestCase):
                               ({"start_time": "24:00"}, "start_time"), ({"end_time": None}, "end_time"),
                               ({"end_time": "11:59"}, "end_time"), ({"end_date": "2026-03-09"}, "end_date"),
                               ({"all_day": 1}, "all_day"), ({"repeat": {"every": "hour", "until": None}}, "repeat"),
-                              ({"repeat": {"every": "day", "until": "2026-03-09"}}, "repeat")):
+                              ({"repeat": {"every": "day", "until": "2026-03-09"}}, "repeat"),
+                              ({"reminders": 5}, "reminders"), ({"reminders": [True]}, "reminders"), ({"reminders": [-1]}, "reminders"),
+                              ({"reminders": [40_321]}, "reminders"), ({"reminders": [1, 2, 3, 4, 5, 6]}, "reminders")):
             with self.subTest(change=change), self.assertRaises(Invalid) as caught:
                 model.read_fields(fields(**change), ZURICH)
             self.assertEqual(caught.exception.field, field)
@@ -125,6 +129,14 @@ class EditorTest(unittest.TestCase):
         self.assertEqual(model.changes(event, seen, {**seen, "end_time": "14:00"}, ZURICH),
                          {"all_day": False, "starts": "2026-03-10T11:00:00Z", "ends": "2026-03-10T13:00:00Z",
                           "zone": "America/New_York"})
+
+    def test_reminders_are_checked_only_when_changed(self):
+        event = timed("2026-03-10T11:00:00Z", "2026-03-10T12:00:00Z", reminders=[-540, 5, 10, 15, 20, 25])
+        seen = opened(event)
+        self.assertEqual(model.changes(event, seen, {**seen, "title": "Brunch"}, ZURICH), {"title": "Brunch"})
+        self.assertEqual(model.changes(event, seen, {**seen, "reminders": [30, 0, 30]}, ZURICH), {"reminders": [0, 30]})
+        self.assertEqual(model.changes(event, seen, {**seen, "reminders": None}, ZURICH), {"reminders": None})
+        self.assertEqual(model.as_seen({**event, "reminders": [5]}, seen, ZURICH, "1")["reminders"], event["reminders"])
 
     def test_an_untouched_side_keeps_its_instant_in_the_repeated_hour(self):
         event = timed("2026-10-25T01:30:00Z", "2026-10-25T02:30:00Z")

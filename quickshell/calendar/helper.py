@@ -60,7 +60,7 @@ def event_reply(event, zone):
 
 
 def _fields(event, zone):
-    return {**{name: event[name] for name in model.TEXTS}, **model.local_times(event, zone)}
+    return {**{name: event[name] for name in model.TEXTS}, **model.local_times(event, zone), "reminders": event["reminders"]}
 
 
 def _reason(code):
@@ -70,7 +70,7 @@ def _reason(code):
 def _edit_reply(entry, zone):
     wanted, theirs = entry["wanted"] or {}, entry["theirs"]
     deleting = entry["operation"] == "delete" or entry["then_delete"]
-    changed = [name for name in (*model.TEXTS, "repeat") if name in wanted] + ["times"] * ("starts" in wanted)
+    changed = [name for name in (*model.TEXTS, "repeat", "reminders") if name in wanted] + ["times"] * ("starts" in wanted)
     return {
         "operation_id": entry["operation_id"], "operation": "delete" if deleting else entry["operation"],
         "scope": entry["scope"], "state": "held" if entry["state"] == "waiting" and entry["needs_send"] else entry["state"], "code": entry["code"], "message": entry["message"],

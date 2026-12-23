@@ -598,7 +598,7 @@ class Store:
     @staticmethod
     def _over_series(entry, event):
         base, wanted = entry["base"], entry["wanted"] or {}
-        event = {**event, **{name: wanted[name] for name in model.TEXTS if name in wanted}, "entry": entry}
+        event = {**event, **{name: wanted[name] for name in (*model.TEXTS, "reminders") if name in wanted}, "entry": entry}
         if "starts" in wanted and not event["all_day"] and model.is_zone(wanted["zone"]):
             wall = [model.datetime.fromisoformat(model.local_minute(moment, wanted["zone"]))
                     for moment in (base["starts"], wanted["starts"], base["ends"], wanted["ends"])]
@@ -680,6 +680,7 @@ class Store:
             if known := self._accepted(operation_id):
                 return known
             place = self._writable(calendar_id)
+            _check_reminders(place["provider"], wanted, new=True)
             self._accept(operation_id, operation_id)
             self._insert(operation_id, operation_id, place, operation="create", create_id=operation_id, wanted=wanted)
             return operation_id
@@ -703,6 +704,8 @@ class Store:
             changed = (model.series_changes if whole else model.changes)(base, seen, fields, zone)
             if "repeat" in changed and not (entry and entry["operation"] == "create" and entry["sent"] is None):
                 raise Refused("repeat_fixed", "The repeat rule of an existing event cannot be changed.")
+            if entry:
+                _check_reminders(entry["provider"], changed, new=entry["operation"] == "create" and entry["sent"] is None)
             self._accept(operation_id, key)
             if entry:
                 self._merge(entry, changed)
@@ -713,8 +716,8 @@ class Store:
     def _merge(self, entry, changed):
         wanted = {**entry["wanted"], **changed}
         if entry["operation"] == "update" and entry["sent"] is None:
-            row = self._one("SELECT * FROM event WHERE key = ?", entry["target"]) or entry["base"]
-            wanted = _without_unchanged(wanted, entry["base"], row)
+            row = self._one(self._EVENTS + " WHERE key = ?", entry["target"])
+            wanted = _without_unchanged(wanted, entry["base"], self._event(row) if row else entry["base"])
             if not wanted:
                 self._remove(entry)
                 self._outdate_reads(entry)
@@ -790,6 +793,7 @@ class Store:
             raise Refused("view_only", model.VIEW_ONLY[event["view_only"]])
         if wanted and "notes" in wanted and event["notes_view_only"]:
             raise Refused("view_only", model.VIEW_ONLY[event["notes_view_only"]])
+        _check_reminders(place["provider"], wanted or {})
         base = {name: event[name] for name in model.EVENT_FIELDS}
         series = self._series_of((place["account_id"], place["provider_calendar_id"]), base, scope)
         if self._collides({"operation_id": operation_id, "scope": scope}, key, series):
@@ -845,7 +849,7 @@ class Store:
             if choice == "keep_theirs" or wanted == {}:
                 self._remove(entry)
             elif choice == "create_again":
-                fields = {name: entry["base"][name] for name in (*model.TEXTS, *model.TIMES)}
+                fields = {name: entry["base"][name] for name in (*model.TEXTS, *model.TIMES, "reminders")}
                 self._accept(new_operation_id, new_operation_id)
                 self._update(entry, operation_id=new_operation_id, target=new_operation_id, series=None,
                              operation="create", create_id=new_operation_id, provider_event_id=None,
@@ -1036,6 +1040,16 @@ class Store:
             elif entry["scope"] == "event" and calendar["id"] and calendar["state"] == "active":
                 self._put(calendar["id"], entry["target"], theirs, model.months_of(theirs))
             self._update(entry, state="conflict", theirs=theirs, code=None, message=None)
+
+
+def _check_reminders(provider, wanted, new=False):
+    """Microsoft knows one reminder, and the calendar's default only while an event is created."""
+    if provider != "ms_graph" or "reminders" not in wanted:
+        return
+    if wanted["reminders"] is None and not new:
+        raise model.Invalid("reminders", "Choose a time or None. This event cannot go back to the calendar default.")
+    if len(wanted["reminders"] or []) > 1:
+        raise model.Invalid("reminders", "Microsoft events can have only one reminder.")
 
 
 def _without_unchanged(wanted, base, current):

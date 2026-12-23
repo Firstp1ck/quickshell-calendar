@@ -15,9 +15,11 @@ from windows_zones import WINDOWS_ZONES
 TEXTS = ("title", "location", "notes")
 TIMES = ("all_day", "starts", "ends", "zone")
 LOCAL_TIMES = ("all_day", "start_date", "start_time", "end_date", "end_time")
-EDITOR_FIELDS = (*TEXTS, *LOCAL_TIMES, "repeat")
+EDITOR_FIELDS = (*TEXTS, *LOCAL_TIMES, "repeat", "reminders")
 REPEATS = ("day", "week", "month", "year")
 MAX_TEXT = 100_000
+# Google's documented limits.
+MAX_REMINDERS, MAX_REMINDER_MINUTES = 5, 40_320
 DAY = timedelta(days=1)
 
 VIEW_ONLY = {
@@ -33,7 +35,8 @@ EVENT_DEFAULTS = {
     "view_only": None, "notes_view_only": None, "guests": 0, "organizer": None, "link": None,
     # The ID a new event was created with: Google's own event or series ID, Microsoft's transactionId.
     "create_id": None,
-    # Minutes before the start; a negative number means that many minutes after the start. None means the provider's answer did not say.
+    # Minutes before the start; a negative number means that many minutes after the start. None means
+    # the calendar's default, whose minutes an answer about a single event does not say.
     "reminders": [],
 }
 EVENT_FIELDS = ("provider_event_id", "version", "all_day", "starts", "ends", *EVENT_DEFAULTS)
@@ -231,6 +234,16 @@ def _repeat(value, first):
     return {"every": value["every"], "until": value["until"]}
 
 
+def _reminders(value):
+    if value is None:
+        return None
+    if not isinstance(value, list) or any(type(each) is not int or not 0 <= each <= MAX_REMINDER_MINUTES for each in value):
+        raise Invalid("reminders", "A reminder can be at most four weeks before the start.")
+    if len(set(value)) > MAX_REMINDERS:
+        raise Invalid("reminders", f"An event can have at most {MAX_REMINDERS} reminders.")
+    return sorted(set(value))
+
+
 def _read_texts(fields):
     if not isinstance(fields, dict) or not set(EDITOR_FIELDS) <= set(fields):
         raise Invalid(None, "The event is incomplete.")
@@ -263,7 +276,8 @@ def _read_times(fields, zone, kept=None):
 def read_fields(fields, zone):
     """Check the fields of a new event and convert them into stored form."""
     texts, times = _read_texts(fields), _read_times(fields, zone)
-    return {**texts, **times, "repeat": _repeat(fields["repeat"], read_day(fields["start_date"], "start_date"))}
+    return {**texts, **times, "repeat": _repeat(fields["repeat"], read_day(fields["start_date"], "start_date")),
+            "reminders": _reminders(fields["reminders"])}
 
 
 def changes(event, seen, fields, zone):
@@ -274,6 +288,8 @@ def changes(event, seen, fields, zone):
     """
     wanted, before = _read_texts(fields), _read_texts(seen)
     changed = {name: wanted[name] for name in TEXTS if wanted[name] != before[name]}
+    if fields["reminders"] != seen["reminders"]:
+        changed["reminders"] = _reminders(fields["reminders"])
     moved = any(fields[name] != seen[name] for name in LOCAL_TIMES)
     if moved or fields["repeat"] != seen["repeat"]:
         # A moved start can also pass the last day of an unchanged rule.
@@ -313,7 +329,8 @@ def as_seen(stored, seen, zone, version):
         return event(**texts, **reasons, version=version, all_day=seen["all_day"], starts=starts, ends=ends,
                      zone=None if seen["all_day"] else stored["zone"] or zone,
                      notes_formatted=bool(seen["notes_formatted"]), guests=int(seen["guests"]), organizer=seen["organizer"],
-                     **{name: stored[name] for name in ("provider_event_id", "series_id", "create_id", "link", "reminders")})
+                     reminders=seen["reminders"],
+                     **{name: stored[name] for name in ("provider_event_id", "series_id", "create_id", "link")})
     except (KeyError, TypeError, ValueError):
         raise Invalid(None, "The opened event is incomplete.") from None
 
