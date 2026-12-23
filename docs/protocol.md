@@ -150,6 +150,10 @@ Fields: `start` and `end`, dates with `end` exclusive and at most 370 days apart
 
 Events of hidden calendars are left out.
 
+### `event` (wave 4)
+
+Field: `key`. Reply: `event`, the complete event object as in `range`, whatever its date and also when its calendar is hidden. The operation ID of a new event finds the event that came out of it. For a series that is its first stored date. Right after a new series was sent its dates are not stored yet, so the reply is `not_found` until they were read.
+
 ### `set_calendar_visible` (wave 1)
 
 Fields: `calendar`, `visible`. The reply has no more fields.
@@ -209,7 +213,7 @@ Field: `operation_ids`, a list of held or failed edits to send now. An empty lis
 
 ### `open_accounts` (wave 4)
 
-No fields. Opens the window of GNOME Online Accounts. The reply has no more fields.
+No fields. Opens the window of GNOME Online Accounts, or GNOME Settings when only that is installed. Fails with `missing_program` when both are missing. The reply has no more fields.
 
 ## Pushes
 

@@ -206,6 +206,36 @@ class RequestTest(HelperCase):
             time.sleep(0.02)
         self.assertEqual(opened.read_text(), "https://calendar.example.com/1\n")
 
+    def test_online_accounts_open_with_the_program_that_exists(self):
+        programs = self.root / "programs"
+        programs.mkdir()
+        opened = self.root / "opened"
+        with patch.dict(os.environ, PATH=str(programs)):
+            reply = self.ask("open_accounts")
+            self.assertEqual(reply["code"], "missing_program")
+            self.assertIn("gnome-online-accounts-gtk", reply["message"])
+            for name, line in (("gnome-control-center", "gnome-control-center online-accounts\n"),
+                               ("gnome-online-accounts-gtk", "gnome-online-accounts-gtk \n")):
+                with self.subTest(program=name):
+                    (programs / name).write_text(f'#!/bin/sh\necho "{name} $*" > {opened}.new\n/bin/mv {opened}.new {opened}\n')
+                    (programs / name).chmod(0o755)
+                    self.assertEqual(self.ask("open_accounts"), {"ok": True})
+                    deadline = time.monotonic() + 10
+                    while not opened.exists() and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertEqual(opened.read_text(), line)
+                    opened.unlink()
+
+    def test_one_event_is_found_whatever_its_date(self):
+        self.add_calendars()
+        self.add_events(["2026-03"], ("Trip", "2026-03-10T08:00:00Z", "2026-03-10T09:00:00Z"))
+        key = model.key(ANNA, "home", "Trip")
+        shown = self.ask("range", generation=1, start="2026-03-10", end="2026-03-11")["events"]
+        self.assertEqual(self.ask("event", key=key), {"ok": True, "event": shown[0]})
+        self.ask("set_calendar_visible", calendar=model.key(ANNA, "home"), visible=False)
+        self.assertEqual(self.ask("event", key=key)["event"]["title"], "Trip")
+        self.assertEqual(self.ask("event", key="other")["code"], "not_found")
+
     def test_one_background_read_at_a_time(self):
         self.ask("accounts")
         with ReadLock(self.data):

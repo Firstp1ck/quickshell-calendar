@@ -21,7 +21,7 @@ from version import __version__
 
 FIXTURES = {path.stem: json.loads(path.read_text()) for path in sorted((ROOT / "tests/fixtures/protocol").glob("*.json"))}
 DOCUMENT = (ROOT / "docs/protocol.md").read_text()
-LATER = {"save_event", "delete_event", "load_series", "resolve_conflict", "discard_edit", "send_edits", "open_accounts"}
+LATER = {"save_event", "delete_event", "load_series", "resolve_conflict", "discard_edit", "send_edits"}
 
 
 def events_in(value):
@@ -44,10 +44,10 @@ class ProtocolTest(unittest.TestCase):
                 sample_month.seed(Path(folder) / "data")
                 output = io.BytesIO()
                 helper = Helper(Path(folder) / "data", Goa(str(ROOT / "tests/fake_busctl.py")), output, {})
-                ready = [each for each in FIXTURES.values() if each["wave"] == "1" and "request" in each]
+                ready = [each for each in FIXTURES.values() if (each["wave"] == "1" or "event" in each.get("reply", ())) and "request" in each]
                 ready.sort(key=lambda each: each["request"]["id"])
-                # test_helper.py covers the two that start something outside the helper.
-                self.assertEqual({each["request"]["request"] for each in ready} | {"sync", "open_link"}, {*helper.requests, "dance"})
+                # test_helper.py covers those that start something outside the helper.
+                self.assertEqual({each["request"]["request"] for each in ready} | {"sync", "open_link", "open_accounts"}, {*helper.requests, "dance"})
                 for fixture in ready:
                     output.seek(0)
                     output.truncate()
@@ -73,7 +73,7 @@ class ProtocolTest(unittest.TestCase):
     def test_every_request_and_push_has_a_fixture(self):
         requests = {each["request"]["request"] for each in FIXTURES.values() if "request" in each}
         self.assertEqual(requests - {"dance"}, LATER | {
-            "sync", "open_link", "hello", "accounts", "calendars", "range", "set_calendar_visible", "set_account_enabled", "settings", "save_settings"})
+            "sync", "open_link", "event", "open_accounts", "hello", "accounts", "calendars", "range", "set_calendar_visible", "set_account_enabled", "settings", "save_settings"})
         self.assertEqual({each["push"]["event"] for each in FIXTURES.values() if "push" in each}, {"changed", "status"})
         for name, fixture in FIXTURES.items():
             with self.subTest(fixture=name):

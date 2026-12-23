@@ -29,6 +29,7 @@ FRESH_SECONDS = 120
 CHECK_SECONDS = 1
 WATCH_RETRY_SECONDS = 30
 CLOSE_SECONDS = 1
+ACCOUNT_PROGRAMS = (["gnome-online-accounts-gtk"], ["gnome-control-center", "online-accounts"])
 
 PROBLEMS = {
     "sign_in_needed": "This account needs a new sign-in.",
@@ -108,6 +109,7 @@ class Helper:
             "hello": self.hello, "accounts": self.accounts, "calendars": self.calendars, "range": self.range,
             "set_calendar_visible": self.set_calendar_visible, "set_account_enabled": self.set_account_enabled,
             "settings": self.settings, "save_settings": self.save_settings, "sync": self.start_sync, "open_link": self.open_link,
+            "event": self.event, "open_accounts": self.open_accounts,
         }
 
     def emit(self, message):
@@ -269,6 +271,24 @@ class Helper:
         # Without a wait, the ended program would stay as a zombie.
         threading.Thread(target=browser.wait, daemon=True).start()
         return {}
+
+    def event(self, request):
+        with Store(self.folder) as store:
+            event = store.current(self._value(request, "key", str))
+        if event is None:
+            raise RequestError("not_found", "This event no longer exists.")
+        return {"event": event_reply(event, model.local_zone())}
+
+    def open_accounts(self, _request):
+        for command in ACCOUNT_PROGRAMS:
+            try:
+                window = subprocess.Popen(command, env=host_environment(), start_new_session=True,
+                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except FileNotFoundError:
+                continue
+            threading.Thread(target=window.wait, daemon=True).start()
+            return {}
+        raise RequestError("missing_program", "Install gnome-online-accounts-gtk or gnome-control-center to add accounts.")
 
     # Background work
 

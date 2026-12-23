@@ -709,6 +709,22 @@ class OutboxTest(StoreCase):
         entry = self.entry(operation(3))
         self.assertEqual((entry["operation"], entry["provider_event_id"], entry["base_version"]), ("delete", "new", "1"))
 
+    def test_a_sent_event_is_found_by_its_first_key(self):
+        self.confirmed()
+        self.assertEqual(self.store.current(operation(1))["key"], self.key("new"))
+        self.assertIsNone(self.store.current(operation(9)))
+
+    def test_a_sent_series_is_found_as_its_first_date(self):
+        self.store.queue_create(operation(1), HOME, wanted(repeat={"every": "week", "until": None}))
+        self.assertEqual(self.store.current(operation(1))["key"], operation(1))
+        self.send()
+        self.settle("finish", operation(1), event("new", "2026-03-12T09:00:00Z", "2026-03-12T10:00:00Z", title="Hike"))
+        self.assertIsNone(self.store.current(operation(1)))
+        self.read(MARCH, event("other", "2026-03-02T09:00:00Z", "2026-03-02T10:00:00Z", series_id="else"),
+                  *(event(f"new-{day}", f"2026-03-{day}T09:00:00Z", f"2026-03-{day}T10:00:00Z", series_id="new") for day in (19, 12)))
+        for key in (operation(1), self.key("new")):
+            self.assertEqual(self.store.current(key)["key"], self.key("new-12"))
+
     def test_editor_opened_before_a_repeating_create_was_confirmed(self):
         draft = self.confirmed(repeat={"every": "week", "until": None})
         self.refused("changed_again", self.update, operation(2), draft, {"title": "All"})
@@ -1017,6 +1033,11 @@ class SeriesTest(StoreCase):
         self.send(operation(number))
         self.settle("conflict", operation(number), {**self.entry(operation(number))["base"], "version": "9"})
         yield "conflict"
+
+    def test_one_date_shows_the_edit_of_its_series(self):
+        self.update(operation(1), self.series, {"title": "All"}, "series")
+        found = self.store.current(self.key("team-03-09"))
+        self.assertEqual((found["title"], found["entry"]["operation_id"]), ("All", operation(1)))
 
     def test_an_edit_of_one_date_excludes_the_whole_series(self):
         self.update(operation(1), self.find("team-03-02"), {"title": "Kickoff"})

@@ -570,6 +570,19 @@ class Store:
             row = self._one(self._EVENTS + " WHERE key = ?", key)
             return self._event(row) if row else None
 
+    def current(self, key):
+        """One event as range() draws it, or None. The ID or key of a series finds its first stored date."""
+        found = self.find(key)
+        if found is None:
+            series = self._follow(key)
+            dates = self._all(self._EVENTS + " WHERE series_id IS NOT NULL ORDER BY starts, key")
+            first = next((each["key"] for each in dates if self._series_key(each) == series), None)
+            return first and self.current(first)
+        if found["entry"] or not found["series_id"]:
+            return found
+        entry = self._entry_at(self._series_key(found))
+        return self._over_series(entry, found) if entry else found
+
     def _follow(self, key):
         return self._accepted(key) or key
 

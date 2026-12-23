@@ -1,0 +1,45 @@
+{
+  "wave": "4",
+  "request": {"id": 26, "request": "event", "key": "11111111111111111111111111111111"},
+  "reply": {
+    "reply": 26,
+    "ok": true,
+    "event": {
+      "key": "11111111111111111111111111111111",
+      "calendar": "525e399e8929790800261b08",
+      "account": "b3361670e37eea99faaf9f8a",
+      "color": "#0b8043",
+      "version": "",
+      "title": "Pottery course",
+      "location": "Studio 3",
+      "notes": "",
+      "all_day": false,
+      "start_date": "2026-03-19",
+      "start_time": "18:00",
+      "end_date": "2026-03-19",
+      "end_time": "20:00",
+      "reminders": null,
+      "repeat": {"every": "week", "until": "2026-05-28"},
+      "series": true,
+      "notes_formatted": false,
+      "guests": 0,
+      "organizer": null,
+      "link": false,
+      "view_only": null,
+      "notes_view_only": null,
+      "edit": {
+        "operation_id": "11111111111111111111111111111111",
+        "operation": "create",
+        "scope": "event",
+        "state": "waiting",
+        "code": null,
+        "message": null,
+        "changed": [],
+        "choices": [],
+        "theirs": null,
+        "calendar_name": "Home",
+        "account_label": "anna@example.com"
+      }
+    }
+  }
+}
