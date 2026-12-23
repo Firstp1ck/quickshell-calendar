@@ -1,0 +1,19 @@
+{
+  "modules-center": [
+    "custom/calendar"
+  ],
+  "custom/calendar": {
+    "exec": "$HOME/.local/bin/quickshell-calendar --waybar",
+    "return-type": "json",
+    "restart-interval": 3,
+    "on-click": "pypr toggle calendar",
+    "exec-on-event": false,
+    "menu": "on-click-right",
+    "menu-file": "$HOME/.config/waybar/calendar_menu.xml",
+    "menu-actions": {
+      "calendar": "pypr toggle calendar",
+      "timer": "systemd-run --user --unit=waybar-timer --on-active=10min notify-send Timer '10 minutes are over.'",
+      "timestop": "systemctl --user stop waybar-timer.timer"
+    }
+  }
+}

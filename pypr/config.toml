@@ -1,0 +1,12 @@
+[pyprland]
+plugins = ["scratchpads"]
+
+[scratchpads.calendar]
+animation = "fromTop"
+command = '"$HOME/.local/bin/quickshell-calendar" --scratchpad'
+class = "quickshell.calendar"
+size = "90% 80%"
+max_size = "860px 640px"
+margin = 50
+unfocus = "hide"
+lazy = true
