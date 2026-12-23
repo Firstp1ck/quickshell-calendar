@@ -15,6 +15,7 @@ FocusScope {
     // The question at the bottom: "edit", "delete", "discard", "loading" or "delete-series".
     property string asking: ""
     property var series: null // the loaded series that "delete-series" is about
+    property var openSeries: null // the series with its open edit, when the event has the edit of a whole series
     signal editRequested(var event)
     signal deleteRequested(var event, bool whole) // confirmed; `event` is the series when `whole`
     signal seriesRequested(var event, string purpose) // "edit" or "delete"
@@ -26,7 +27,9 @@ FocusScope {
 
     readonly property var edit: event?.edit ?? null
     readonly property bool wholeEdit: edit?.scope === "series"
-    readonly property bool comparing: edit?.state === "conflict" && !!edit.theirs
+    // Both versions are those of the series, but a date can have values of its own. The edit is the one that the choice confirms.
+    readonly property var edited: !onlySeries ? event : openSeries ? Object.assign({}, openSeries, {edit: edit}) : null
+    readonly property bool comparing: edit?.state === "conflict" && !!edit.theirs && !!edited
     // Who hears of keeping the user's version. Google does not tell guests about a reminder.
     readonly property string conflictWarning: {
         if (!comparing || !edit.choices.some(each => ["keep_mine", "delete_anyway"].includes(each))) return ""
@@ -226,7 +229,7 @@ FocusScope {
                 active: view.comparing
                 visible: active
                 Layout.fillWidth: true
-                sourceComponent: Versions { event: view.event }
+                sourceComponent: Versions { event: view.edited }
             }
             Fact { name: "Where"; value: view.comparing ? "" : view.event?.location ?? "" }
             Fact { name: "Repeats"; value: view.event ? Words.repeatText(view.event) : "" }
@@ -285,7 +288,7 @@ FocusScope {
             color: view.theme.warning
         }
         Repeater {
-            model: view.edit?.state === "conflict" ? view.edit.choices : []
+            model: view.edit?.state === "conflict" && view.edited ? view.edit.choices : []
             ActionButton {
                 required property string modelData
                 objectName: "choice-" + modelData

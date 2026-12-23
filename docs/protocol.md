@@ -29,7 +29,7 @@ A failed request answers `{"reply", "ok": false, "code", "message"}`. `message` 
 | `bad_request` | Not JSON, a field is missing or has the wrong type, or the `scope` is not the one of the open edit | 1 |
 | `unknown_request` | The helper does not know this `request` | 1 |
 | `invalid` | A date, time or text cannot be used; see `field` | 1 |
-| `not_found` | The event, calendar, account or conflict no longer exists | 1 |
+| `not_found` | The calendar, account or conflict no longer exists, or the event was deleted or moved out of the months the helper reads | 1 |
 | `busy` | An edit is being sent, another process is reading the accounts, or the calendar of an opened event was not read again yet; try again in a moment | 1 |
 | `settings_changed` | The settings file changed since it was read; ask for `settings` again | 1 |
 | `database` | The database cannot be used, for example because a newer version wrote it | 1 |
@@ -192,7 +192,7 @@ Reply: `key`. The edit is stored when the reply arrives; sending follows by itse
 
 When the event has an open edit, `scope` has to be the `scope` in its `edit`. Any other one is refused with `bad_request`, so that a request for one date never changes the edit of the whole series. An open edit with the `scope` `series` is saved or deleted with the event object from `accounts` as `seen`, without `load_series` and without a connection. A new repeating event has the `scope` `event` until the provider confirmed it; if that happened while the editor was open, the reply is `changed_again`.
 
-`not_found` means the event was deleted elsewhere while the editor was open. The draft can be saved as a new event with `key` null and a new `operation_id`. An event that is only not stored is never called deleted, because a new event would then be a copy: `account_inactive` means its account or calendar is not available, and `busy` that the account was switched on again but the days of the event were not read yet. Keep the draft in both cases.
+`not_found` means the event was deleted elsewhere while the editor was open, or moved to a date outside the months the helper reads. The helper cannot tell these apart, so say both. The draft can be saved as a new event with `key` null and a new `operation_id`, but only when the user was told that this makes a new event, because the moved one still exists. Other reasons for an event that is not stored have their own code: `account_inactive` means its account or calendar is not available, and `busy` that the account was switched on again but the days of the event were not read yet. Keep the draft in both cases.
 
 ### `delete_event` (wave 3)
 

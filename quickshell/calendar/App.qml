@@ -111,6 +111,11 @@ Rectangle {
     border.color: theme.primary
 
     Component.onCompleted: tick()
+    // The title bar and the window manager close the window itself.
+    Connections {
+        target: app.Window.window
+        function onClosing(close) { if (app.keepsDraft()) close.accepted = false }
+    }
     onActiveChanged: if (active) {
         tick()
         syncIfNeeded(true)
@@ -282,7 +287,7 @@ Rectangle {
             opened = null
             if (page === "event") {
                 page = origin
-                if (!wasNew) report("The event was removed.")
+                if (!wasNew) report(Words.NOT_FOUND)
             }
             return true
         })
@@ -446,6 +451,11 @@ Rectangle {
         seriesAsked += 1
         if (eventView.asking === "loading") eventView.asking = ""
     }
+    // The open edit of a series holds the series, also without a connection.
+    function openSeries(event) {
+        return [].concat(...(accounts ?? []).map(each => each.edits)).find(each => Words.isWholeSeries(each)
+            && each.edit.operation_id === event?.edit?.operation_id) ?? null
+    }
     function askSeries(event, purpose) {
         report("")
         const take = series => {
@@ -458,9 +468,7 @@ Rectangle {
             eventView.series = series
             eventView.asking = "delete-series"
         }
-        // The open edit of a series holds the series, also without a connection.
-        const open = [].concat(...(accounts ?? []).map(each => each.edits)).find(each => Words.isWholeSeries(each)
-            && each.edit.operation_id === event.edit?.operation_id)
+        const open = openSeries(event)
         if (open) {
             take(open)
             return
@@ -471,6 +479,8 @@ Rectangle {
     function deleteEvent(event, whole) {
         send("delete_event", {operation_id: editor.newId(), key: event.key, scope: whole ? "series" : "event", seen: event}, reply => {
             if (reply.ok && page === "event") page = "calendar"
+            if (reply.code === "not_found") report(Words.NOT_FOUND)
+            return reply.code === "not_found"
         })
     }
     function sendEdit(event) {
@@ -532,8 +542,14 @@ Rectangle {
         timeGrid.showWorkday()
     }
     function close() {
-        if (quits && page === "editor" && (editor.dirty || saving)) leaveEditor()
-        else dismiss()
+        if (!quits || !keepsDraft()) dismiss()
+    }
+    // Whether the window has to stay open, because closing it would lose a draft or a save without an answer.
+    function keepsDraft() {
+        if (page !== "editor" || !editor.dirty && !saving) return false
+        toAccounts = false
+        editor.leave()
+        return true
     }
     function leaveEditor() {
         toAccounts = false
@@ -783,6 +799,7 @@ Rectangle {
                 anchors.fill: parent
                 visible: app.page === "event"
                 event: app.opened
+                openSeries: app.openSeries(app.opened)
                 calendarName: calendar?.name ?? app.opened?.edit?.calendar_name ?? ""
                 readonly property var account: (app.accounts ?? []).find(each => each.account === app.opened?.account)
                 provider: account?.provider ?? ""

@@ -183,6 +183,30 @@ Item {
             keyClick(Qt.Key_Delete)
             compare(part("event").asking, "delete-series")
         }
+        // A date can have a title of its own, which the open edit of the series does not send.
+        function test_conflict_opened_from_a_date_shows_the_series() {
+            const conflict = find("Workshop with Bern").edit
+            const edit = Object.assign({}, conflict, {scope: "series", changed: ["title"], theirs: Object.assign({}, conflict.theirs, {version: "8", title: "Weekly"})})
+            const pending = Object.assign({}, fixtures.load_series.reply.series, {series: false, title: "My series title", edit: edit})
+            const other = Object.assign({}, pending, {edit: Object.assign({}, edit, {theirs: Object.assign({}, edit.theirs, {version: "7", title: "Older"})})})
+            const accounts = series => {
+                const list = JSON.parse(JSON.stringify(fixtures.accounts.reply.accounts))
+                list[0].edits = series
+                app.askAccounts()
+                answer("accounts", {accounts: list})
+                wait(20)
+            }
+            accounts([])
+            change("Team meeting", event => Object.assign(event, {title: "Exception title", edit: edit}))
+            open("Exception title")
+            // Without the series nothing true can be shown to choose from.
+            verify(!part("mine-title") && !shown("choice-keep_mine"))
+            // The version that is shown is the one that is confirmed, also when the accounts are read later.
+            accounts([other])
+            compare([part("mine-title").text, part("theirs-title").text], ["My series title", "Weekly"])
+            click("choice-keep_mine")
+            compare(asked("resolve_conflict").pop().shown_version, "8")
+        }
         function test_conflict_of_a_whole_series_names_it() {
             const theirs = Object.assign({}, find("Workshop with Bern").edit.theirs)
             for (const [choices, texts] of [[["keep_mine", "keep_theirs"], ["Keep my series", "Keep their series"]],
@@ -294,6 +318,13 @@ Item {
             compare([app.page, app.opened.title], ["event", "Pottery course"])
             read({complete: true, loading: false, read_at: null})
             compare([app.page, app.notices.length], ["calendar", 0])
+        }
+        function test_delete_of_an_event_that_is_not_found() {
+            open("Pick up parcel")
+            click("delete")
+            click("answer-delete-date")
+            answer("delete_event", {ok: false, code: "not_found", message: "This event no longer exists."})
+            compare(app.notices[0].text, "This event was deleted or moved to a date far away.")
         }
         function test_delete_is_confirmed() {
             open("Pick up parcel")

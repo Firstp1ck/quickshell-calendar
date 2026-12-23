@@ -429,10 +429,18 @@ Item {
             type("edit-title", "Parcel")
             const first = save()
             refuse("not_found", "This event no longer exists.", null)
-            compare(part("remarks").text, "This event was deleted elsewhere. Saving creates it again.")
+            compare(part("remarks").text, "This event was deleted or moved to a date far away. Saving makes a new event.")
+            compare(part("save").text, "Save as new event")
+            // The button still says it when the message is gone.
+            type("edit-title", "Parcels")
+            compare([part("remarks").text, part("save").text], ["", "Save as new event"])
+            type("edit-title", "Parcel")
             const again = save()
             compare([again.key, again.seen, again.calendar, again.fields.title], [null, null, first.seen.calendar, "Parcel"])
             verify(again.operation_id !== first.operation_id)
+            answer("save_event")
+            app.addEvent("2026-03-12")
+            compare(part("save").text, "Save")
         }
         function test_missing_event_that_is_not_deleted_keeps_the_draft_data() {
             return [{tag: "account_inactive"}, {tag: "busy"}]

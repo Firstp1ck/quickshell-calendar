@@ -91,6 +91,9 @@ function isTime(text) {
     return /^([01]\d|2[0-3]):[0-5]\d$/.test(text)
 }
 
+// The helper only knows the months it reads, so it cannot tell a deleted event from one that moved out of them.
+const NOT_FOUND = "This event was deleted or moved to a date far away."
+
 const REPEATS = {day: "Every day", week: "Every week", month: "Every month", year: "Every year"}
 // The reminders the editor offers, in minutes before the start.
 const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440]

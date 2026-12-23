@@ -311,7 +311,7 @@ Item {
             answer("range", {events: []})
             answer("event", {ok: false, code: "not_found", message: "This event no longer exists."})
             compare(app.page, "calendar")
-            compare(notices(), ["The event was removed."])
+            compare(notices(), ["This event was deleted or moved to a date far away."])
         }
         function test_open_in_browser() {
             app.openEvent(find("Birthday Tim"))
