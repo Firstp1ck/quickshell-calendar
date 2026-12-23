@@ -47,9 +47,6 @@ cmake -S "$work/quickshell" -B "$work/qs-build" -GNinja -DCMAKE_BUILD_TYPE=Relea
     -DCMAKE_PREFIX_PATH="$qt" -DCMAKE_INSTALL_PREFIX=/usr -DDISTRIBUTOR=QuickshellCalendar \
     -DINSTALL_QML_PREFIX=lib/qt6/qml "${flags[@]}"
 cmake --build "$work/qs-build" --parallel "$build_jobs"
-if [[ ${RUN_TESTS:-0} == 1 ]]; then
-    QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$qt/bin/qmltestrunner" -input "$repo/tests"
-fi
 app="$work/Quickshell_Calendar.AppDir"
 share="$app/usr/share/quickshell-calendar"
 rm -rf "$app"
@@ -94,6 +91,11 @@ fetch "$fonts/Regular/JetBrainsMonoNerdFont-Regular.ttf" "$app/usr/share/fonts/J
     c8af9dfd91f01293a7e0fa6f3481c2827042c853d2d5a71dbf5f012fdee6925f
 fetch "$fonts/Bold/JetBrainsMonoNerdFont-Bold.ttf" "$app/usr/share/fonts/JetBrainsMonoNerdFont-Bold.ttf" \
     546d7f5e93b51397a84d019a56cf557b6b9631e94d29bda92815a5d65170b8da
+if [[ ${RUN_TESTS:-0} == 1 ]]; then
+    # With the bundled font, because the tests measure texts.
+    FONTCONFIG_FILE="$app/usr/etc/fonts/fonts.conf" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_XHR_ALLOW_FILE_READ=1 \
+        "$qt/bin/qmltestrunner" -input "$repo/tests"
+fi
 fetch https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage \
     "$work/linuxdeploy.AppImage" 36afdc02a991409fc418c110ecc23b1d0e89b792b437551d64a165c585efb0a1
 fetch https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 \

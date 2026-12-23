@@ -55,7 +55,8 @@ The reasons and the measured behavior of both providers are in the
 
 ```sh
 python3 -m unittest discover -s tests
-QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input tests
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_XHR_ALLOW_FILE_READ=1 \
+  /usr/lib/qt6/bin/qmltestrunner -input tests
 ```
 
 The Python tests need Git. The QML tests need Qt 6 with Qt Quick Test, on Arch in
