@@ -14,6 +14,9 @@ from locks import AccountsLock, SendLock
 # White text stays readable on each of these (contrast of at least 4.5:1).
 ACCOUNT_COLORS = ("#0b8043", "#0277bd", "#ad1457", "#b34700", "#3f51b5", "#546e7a", "#7b1fa2", "#5f6b00")
 BUSY_SECONDS = 5
+# A bar cannot wait long for its text.
+READER_BUSY_SECONDS = 1
+DATABASE = "calendar.sqlite3"
 ACCOUNTS_LOCK_SECONDS = 25
 SERIES_BUSY = "Another edit of this event or its series is still open. Finish that one first."
 
@@ -140,7 +143,15 @@ MIGRATIONS = ((
         confirmed_version TEXT,
         repeating INTEGER NOT NULL DEFAULT 0 CHECK (repeating IN (0, 1))
     )""",
-),)
+), (
+    # Reminders that were shown. No link to `event`, so refreshing a month never repeats one.
+    """CREATE TABLE reminded (
+        event_key TEXT NOT NULL,
+        starts TEXT NOT NULL,
+        minutes INTEGER NOT NULL,
+        PRIMARY KEY (event_key, starts, minutes)
+    ) WITHOUT ROWID""",
+))
 
 ACTIVE = "EXISTS (SELECT 1 FROM account WHERE account.id = outbox.account_id AND account.state = 'active')"
 SENDABLE = f"state = 'waiting' AND NOT needs_send AND {ACTIVE}"
@@ -187,7 +198,7 @@ class Store:
 
     def __init__(self, folder):
         self.folder = prepare_folder(folder)
-        path = self.folder / "calendar.sqlite3"
+        path = self.folder / DATABASE
         # SQLite gives its -wal and -shm files the mode of the database file.
         os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
         path.chmod(0o600)
@@ -263,6 +274,32 @@ class Store:
             count(*) FILTER (WHERE state = 'waiting' AND needs_send) AS held,
             count(*) FILTER (WHERE state = 'failed') AS failed, count(*) FILTER (WHERE state = 'conflict') AS conflicts
             FROM outbox""")
+
+    # Programs outside the window: hover timeline and reminders
+
+    def upcoming(self, first, end, zone):
+        """The events of range() that will take place: without waiting deletes and without inactive accounts."""
+        active = {row["id"] for row in self.accounts() if row["state"] == "active"}
+        return [event for event in self.range(first, end, zone)[0] if event["account_id"] in active
+                and not (event["entry"] and (event["entry"]["operation"] == "delete" or event["entry"]["then_delete"]))]
+
+    def unclaimed(self, event, minutes):
+        """Those of the reminder times `minutes` that were not claimed yet for this start of the event."""
+        # A new event gets another key when it was sent, and a new series one key for each date.
+        series = self._series_key(event) if event["series_id"] else None
+        claimed = {row["minutes"] for row in self._all("""SELECT minutes FROM reminded WHERE starts = ?1
+            AND (event_key = ?2 OR event_key IN (SELECT id FROM operation WHERE target IN (?2, ?3)))""",
+                                                       event["starts"], event["key"], series)}
+        return [each for each in minutes if each not in claimed]
+
+    def claim_reminders(self, event, minutes, forget_before):
+        """Mark reminders as shown and return those nobody claimed before. Drop claims of starts before a day."""
+        with self._write():
+            claimed = self.unclaimed(event, minutes)
+            self.db.executemany("INSERT INTO reminded VALUES (?, ?, ?)",
+                                [(event["key"], event["starts"], each) for each in claimed])
+            self.db.execute("DELETE FROM reminded WHERE starts < ?", (forget_before,))
+            return claimed
 
     # Accounts and calendars
 
@@ -1022,6 +1059,22 @@ class Store:
             elif entry["scope"] == "event" and calendar["id"] and calendar["state"] == "active":
                 self._put(calendar["id"], entry["target"], theirs, model.months_of(theirs))
             self._update(entry, state="conflict", theirs=theirs, code=None, message=None)
+
+
+class ReadOnlyStore(Store):
+    """A connection that never creates, migrates or changes the database."""
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.db = sqlite3.connect((self.folder / DATABASE).absolute().as_uri() + "?mode=ro", uri=True,
+                                  timeout=READER_BUSY_SECONDS, isolation_level=None)
+        try:
+            self.db.row_factory = sqlite3.Row
+            if self.db.execute("PRAGMA user_version").fetchone()[0] != len(MIGRATIONS):
+                raise StoreError("The database belongs to another version of this app.")
+        except BaseException:
+            self.db.close()
+            raise
 
 
 def _without_unchanged(wanted, base, current):
