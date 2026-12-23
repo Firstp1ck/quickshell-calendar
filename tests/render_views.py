@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Draw every view and state from the protocol fixtures to PNG files, without opening a window.
+
+Usage: tests/render_views.py FOLDER. Dates follow the locale of the environment.
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests/fixtures/protocol"
+SIZES = ((860, 640), (680, 500))
+SECONDS = 120
+# The program on PATH can be the one of Qt 5.
+RUNNER = shutil.which("qmltestrunner", path="/usr/lib/qt6/bin") or "qmltestrunner"
+
+# Each scene starts from the month of the fixtures at 10:20 on 2026-03-10. `open` opens an event by title.
+SCENES = {
+    "month": "",
+    "month-synced": "synced()",
+    "month-crowded": "crowded()",
+    "month-event-focused": "app.pick('2026-03-10'); key(Qt.Key_Tab)",
+    "week": "app.show('week')",
+    "week-edits": "app.pick('2026-03-17'); app.show('week')",
+    "week-crowded": "crowded(); app.show('week')",
+    "week-clock-change": "app.pick('2026-03-29'); app.show('week'); scroll(0)",
+    "week-over-month-border": "synced(); app.pick('2026-04-01'); app.show('week')",
+    "week-empty": "synced(); range([]); app.show('week')",
+    "week-event-focused": "app.show('week'); key(Qt.Key_Down); key(Qt.Key_Down)",
+    "day": "app.show('day')",
+    "day-all-day": "app.pick('2026-03-18'); app.show('day')",
+    "event": "open('Quarter planning')",
+    "event-guests-notes": "open('Dinner with Lea')",
+    "event-online-meeting": "open('Team meeting')",
+    "event-view-only": "open('Interview')",
+    "event-waiting": "open('Pottery course')",
+    "event-failed": "open('Budget 2027')",
+    "event-conflict": "open('Workshop with Bern')",
+    "event-gone": "open('Safety training, part 1')",
+    "event-deleting": "open('Return library books')",
+    "event-long": "crowded(); open(longTitle)",
+    "loading": "status({offline: false}); app.pick('2026-05-10')",
+    "offline-not-loaded": "range([], {complete: false, loading: false, read_at: null})",
+    "error": "app.receive({event: 'changed', what: ['settings']}); fail()",
+    "helper-stopped": "app.disconnected()",
+    "welcome": "synced(); range([]); accounts([])",
+    "accounts-unavailable": "synced(); range([]); accounts([], {code: 'goa_unavailable', message: 'GNOME Online Accounts does not answer.'})",
+    "sign-in": "synced(); status({offline: false, waiting: 0, held: 0, failed: 0, conflicts: 0})",
+}
+
+PAGE = """
+import QtQuick
+import QtTest
+import "%(app)s"
+
+Item {
+    id: stage
+    width: 860
+    height: 640
+    App { id: app; active: true; anchors.fill: parent; clock: () => new Date(2026, 2, 10, 10, 20) }
+
+    TestCase {
+        id: test
+        name: "Render"
+        when: windowShown
+        readonly property var fixtures: (%(fixtures)s)
+        readonly property string longTitle: "Preparation of the yearly meeting of all regional groups, including travel, rooms and catering for everybody"
+        property var last: ({})
+
+        Connections {
+            target: app
+            function onRequest(message) { test.last[message.request] = message }
+        }
+        function reply(name, more) {
+            app.receive(Object.assign({}, test.fixtures[name].reply, {reply: last[name].id}, more))
+        }
+        function status(changes) { app.receive(Object.assign({}, fixtures.push_status.push, changes)) }
+        function start() {
+            app.disconnected()
+            app.receive({})
+            app.page = "calendar"
+            app.view = "month"
+            app.cursor = "2026-03-10"
+            app.message = ""
+            app.fromMonth = false
+            app.connected()
+            status({})
+            reply("hello")
+            reply("calendars")
+            accounts(fixtures.accounts.reply.accounts)
+            range(fixtures.range.reply.events)
+            wait(1)
+            app.focusPage()
+        }
+        function accounts(list, problem) {
+            if (!app.accountsAsked) app.askAccounts()
+            reply("accounts", {accounts: list, goa_problem: problem ?? null})
+        }
+        function range(events, coverage) {
+            app.askRange()
+            app.receive({reply: last.range.id, ok: true, generation: last.range.generation, start: "2026-02-23", end: "2026-04-06",
+                         coverage: coverage ?? {complete: true, loading: false, read_at: "2026-03-09T08:30"}, events: events})
+        }
+        function synced() {
+            status({offline: false, synced_at: "2026-03-10T10:19", waiting: 0, held: 0, failed: 0, conflicts: 0, sign_in: []})
+        }
+        function crowded() {
+            const base = fixtures.range.reply.events.find(each => each.title === "Quarter planning")
+            const more = Array.from({length: 5}, (_, index) => Object.assign({}, base, {key: "more" + index, color: ["#ad1457", "#b34700"][index %% 2],
+                title: "Trip " + (index + 1), all_day: true, start_date: "2026-03-0" + (9 - index), end_date: "2026-03-1" + (1 + index),
+                start_time: null, end_time: null}))
+            const long = Object.assign({}, base, {key: "long", title: longTitle, start_time: "10:05", end_time: "17:30",
+                location: "Kongresshaus Zürich, Claridenstrasse 5, 8002 Zürich", organizer: "Regional office for events and communication",
+                notes: Array.from({length: 30}, (_, line) => "Line " + (line + 1) + " of <b>plain</b> notes").join("\\n")})
+            range(more.concat(fixtures.range.reply.events, [long]))
+        }
+        function open(title) { app.openEvent(app.events.find(each => each.title === title)) }
+        function key(code) { wait(20); keyClick(code) }
+        function scroll(y) { wait(20); findChild(app, "hours").contentY = y }
+        function fail() { app.receive({reply: last.settings.id, ok: false, code: "database", message: "The calendar data was written by a newer version."}) }
+
+        function test_render_data() { return %(rows)s }
+        function test_render(data) {
+            stage.width = data.width
+            stage.height = data.height
+            mouseMove(stage, 1, 1)
+            start()
+            scenes[data.scene]()
+            // Longer than the delay of the loading message.
+            wait(500)
+            const image = grabImage(stage)
+            image.save(data.file)
+        }
+        readonly property var scenes: ({%(scenes)s})
+    }
+}
+"""
+
+
+def render(folder):
+    folder = Path(folder).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = [{"tag": f"{scene} {width}", "scene": scene, "width": width, "height": height,
+             "file": str(folder / f"{scene}-{width}x{height}.png")} for scene in SCENES for width, height in SIZES]
+    for row in rows:
+        Path(row["file"]).unlink(missing_ok=True)
+    fixtures = {path.stem: json.loads(path.read_text()) for path in FIXTURES.glob("*.json")}
+    page = PAGE % {"app": (ROOT / "quickshell/calendar").as_uri(), "fixtures": json.dumps(fixtures), "rows": json.dumps(rows),
+                   "scenes": ", ".join(f"{json.dumps(name)}: () => {{ {code} }}" for name, code in SCENES.items())}
+    with tempfile.TemporaryDirectory() as temporary:
+        source = Path(temporary) / "tst_render.qml"
+        source.write_text(page)
+        done = subprocess.run([RUNNER, "-input", source], timeout=SECONDS, capture_output=True, text=True,
+                              env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QUICK_BACKEND": "software",
+                                   "QT_FORCE_STDERR_LOGGING": "1"})
+    missing = [row["file"] for row in rows if not Path(row["file"]).is_file()]
+    if done.returncode or missing or "WARN" in done.stdout:
+        sys.exit(done.stdout + done.stderr + "".join(f"\nmissing: {each}" for each in missing))
+    for row in rows:
+        print(row["file"])
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    render(sys.argv[1])
