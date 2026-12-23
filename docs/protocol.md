@@ -1,6 +1,6 @@
 # Helper protocol
 
-The window talks to `helper.py` over its standard input and output. Each message is one JSON object on one line, in UTF-8. The files in `tests/fixtures/protocol/` hold one example per message and are loaded by the Python and the QML tests. A file has `wave` (the wave that implements the message), and either `request` and `reply`, or `push`. `range.json`, `accounts.json` and `calendars.json` are exactly what the helper answers for `tests/sample_month.py`.
+The window talks to `helper.py` over its standard input and output. Each message is one JSON object on one line, in UTF-8. The files in `tests/fixtures/protocol/` hold one example per message and are loaded by the Python and the QML tests. A file has `wave` (the wave that implements the message), and either `request` and `reply`, or `push`. A request file can also have `pushes`, a list of messages the helper writes right before that reply. `range.json`, `accounts.json` and `calendars.json` are exactly what the helper answers for `tests/sample_month.py`.
 
 - A **request** has `id`, a whole number the window chooses, and `request`, its name. The other fields are listed below. All listed fields are required; "or null" means the field is present and null.
 - Each request gets exactly one **reply** with `reply` (the `id`) and `ok`. Replies can arrive in another order than the requests. Send a request that depends on another one after that one's reply.
@@ -30,7 +30,7 @@ A failed request answers `{"reply", "ok": false, "code", "message"}`. `message` 
 | `unknown_request` | The helper does not know this `request` | 1 |
 | `invalid` | A date, time or text cannot be used; see `field` | 1 |
 | `not_found` | The event, calendar, account or conflict no longer exists | 1 |
-| `busy` | An edit is being sent; try again in a moment | 1 |
+| `busy` | An edit is being sent, or another process is reading the accounts; try again in a moment | 1 |
 | `settings_changed` | The settings file changed since it was read; ask for `settings` again | 1 |
 | `database` | The database cannot be used, for example because a newer version wrote it | 1 |
 | `internal` | An unexpected error | 1 |
@@ -39,11 +39,11 @@ A failed request answers `{"reply", "ok": false, "code", "message"}`. `message` 
 | `account_inactive` | The account of the calendar is switched off | 3 |
 | `conflict_open` | The user has to choose a version of this event first | 3 |
 | `pending_delete` | The event is waiting to be deleted; discard that first | 3 |
-| `series_busy` | Another edit of the same series is still open | 3 |
+| `series_busy` | A whole-series edit and any other open edit of that series exclude each other. Two different single dates can both have an open edit. | 3 |
 | `series_view_only` | This series cannot be edited as a whole | 3 |
 | `repeat_fixed` | The repeat rule of an existing event cannot be changed | 3 |
 | `offline` | Loading a series needs a connection | 3 |
-| `changed_again` | The event changed after the shown version; the event in the next range reply has the new one | 3 |
+| `changed_again` | What the window showed is out of date, and the request was not stored. For a conflict or an event, the next `range` or `accounts` reply has the new version. For a whole series, send `load_series` again. For the draft of a new event that was sent in the meantime, open the event from the next `range` reply; a new series is then shown as its dates. | 3 |
 | `missing_program` | A program is not installed; `message` names the package | 2a (`open_link`), 4 (`open_accounts`) |
 
 ## Event
@@ -87,18 +87,18 @@ An event with an edit already shows the wanted values. A whole-series edit appea
 | `operation` | text | `create`, `update` or `delete`. A `delete` is still shown until the provider confirms it. |
 | `scope` | text | `event` or `series` |
 | `state` | text | `waiting`, `sending`, `held`, `failed` or `conflict` |
-| `code`, `message` | text or null | Why the edit is `failed`, or why it is still `waiting`. Both null or both set. |
+| `code`, `message` | text or null | Why the edit is `failed`, or why it is still `waiting`. `series_busy` can come with any state except `sending`. Both null or both set. |
 | `changed` | list | For an update: which of `title`, `location`, `notes`, `times` the user changed. Otherwise empty. |
 | `choices` | list | Only for `conflict`: which `choice` values `resolve_conflict` accepts. Every edit can also be discarded. |
 | `theirs` | object or null | Only for `conflict`: the version found at the provider, with `version`, `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`. Null in a conflict means the event was deleted elsewhere. |
 | `calendar_name`, `account_label` | text | Names to show even after the calendar or account was removed |
 
 - `waiting` is sent on its own when the account is active and online.
-- `held` belongs to an account that was removed and added again. It is sent only after `send_edits`.
-- `failed` was refused, or its result is unclear. It is sent again only after `send_edits` or another save.
+- `held` belongs to an account that was removed and added again. It is sent only after `send_edits`. Saving it again or resolving its conflict does not release it.
+- `failed` was refused, or its result is unclear. It is sent again only after `send_edits` or another save. With the code `series_busy` it stays `failed` until the other edit of the series was sent or discarded.
 - `conflict` needs `resolve_conflict` or `discard_edit`. `choices` is `["keep_mine", "keep_theirs"]` for an update, `["delete_anyway", "keep_theirs"]` for a delete, `["create_again"]` when an event was deleted elsewhere, and empty when a whole series was.
 
-Edit codes: `refused`, `no_access`, `unclear`, `offline`, `provider_error`.
+Edit codes: `refused`, `no_access`, `unclear`, `offline`, `provider_error`, `series_busy`.
 
 ## Requests
 
@@ -144,8 +144,8 @@ No fields. Reply:
 Fields: `start` and `end`, dates with `end` exclusive and at most 370 days apart, and `generation`, a whole number that the reply repeats. Drop a reply whose `generation` is not the latest. Reply:
 
 - `generation`, `start`, `end`
-- `coverage`: `complete` is false when a shown calendar was never read for some of these days. `loading` is true when the helper started reading them; `changed` follows. It is always false until wave 2a. `read_at` is the local moment of the oldest read, or null.
-- `events`: every event that touches one of the days, once, however many days it spans. Its dates can lie outside the range. The order is by `start_date`, all-day events first, then `start_time`, then longer events first.
+- `coverage`: `complete` is false when some of these days were never read for a shown calendar, or need to be read again. The stored events are in the reply either way, so keep showing them. `loading` is true when the helper started reading them; `changed` follows. It is always false until wave 2a. `read_at` is the local moment of the oldest read, or null.
+- `events`: every event that touches one of the days, once, however many days it spans. Its dates can lie outside the range. The order is by `start_date`, all-day events first, then `start_time`, then longer events first, by their real length.
 
 Events of hidden calendars are left out.
 
@@ -174,7 +174,7 @@ Field: `key`. Opens the event in the browser. The reply has no more fields.
 | `scope` | text | `event`, or `series` after `load_series` |
 | `calendar` | text or null | For a new event: its calendar. Otherwise null. |
 | `fields` | object | The editor's content: `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`, `repeat`, all in the form used by the event object |
-| `seen` | object or null | The complete event object the editor was opened with, unchanged. Null for a new event. The helper compares `fields` with it, so an edit never undoes a change that arrived while the editor was open. |
+| `seen` | object or null | The complete event object the editor was opened with, unchanged. For `scope` `series` it is the `series` object from `load_series`. Null for a new event. `seen` is only sent, never part of a reply. The helper compares `fields` with it, so an edit never undoes a change that arrived while the editor was open. |
 
 Reply: `key`. The edit is stored when the reply arrives; sending follows. With `scope` `series`, `start_date`, `end_date`, `all_day` and `repeat` must stay as they were.
 
@@ -186,7 +186,7 @@ Fields: `operation_id`, `key`, `scope` and `seen` as above. Reply: `key`. A new 
 
 ### `load_series` (wave 3)
 
-Field: `key` of one date of the series. Reads the series from the provider. Reply: `series`, an event object with the series' own `key`, `version`, first date and times, `repeat` null and `edit` null. Use it for the editor and as `seen`.
+Field: `key` of one date of the series. Reads the series from the provider. Reply: `series`, the series itself and not the clicked date, as an event object with the series' own `key`, `version`, first date and times, `repeat` null and `edit` null. Use it for the editor and as `seen`.
 
 ### `resolve_conflict` (wave 3)
 

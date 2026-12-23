@@ -1,5 +1,6 @@
 {
   "wave": "1",
   "request": {"id": 5, "request": "set_calendar_visible", "calendar": "c9724cd2bf4ed095d90c9beb", "visible": false},
+  "pushes": [{"event": "changed", "what": ["calendars", "events"]}],
   "reply": {"reply": 5, "ok": true}
 }
