@@ -26,7 +26,7 @@ Item {
 
         function initTestCase() {
             for (const name of ["hello", "range", "accounts", "calendars", "load_series", "event", "save_event_change", "save_event_new",
-                                "save_event_series", "error_invalid"]) {
+                                "save_event_series", "error_invalid", "push_status"]) {
                 const request = new XMLHttpRequest()
                 request.open("GET", Qt.resolvedUrl("fixtures/protocol/" + name + ".json"), false)
                 request.send()
@@ -323,6 +323,34 @@ Item {
             keyClick(Qt.Key_Return)
             compare([editor.reminders, part("reminder").displayText], [[0], "At start"])
         }
+        function test_status_line_asks_before_the_draft_goes() {
+            app.receive(fixtures.push_status.push)
+            for (const name of ["signIn", "leads-1 not sent"]) {
+                edit("Quarter planning")
+                type("edit-title", "Planning")
+                click(name)
+                compare([app.page, editor.asking], ["editor", true])
+                click("answer-keep")
+                compare([app.page, part("edit-title").text], ["editor", "Planning"])
+                click(name)
+                click("answer-discard")
+                compare(app.page, "accounts")
+                keyClick(Qt.Key_Escape)
+                // Without a change nothing is lost.
+                edit("Quarter planning")
+                click(name)
+                compare(app.page, "accounts")
+                keyClick(Qt.Key_Escape)
+            }
+            // The next question is about Back again.
+            edit("Quarter planning")
+            type("edit-title", "Planning")
+            click("signIn")
+            click("answer-keep")
+            click("back")
+            click("answer-discard")
+            compare(app.page, "event")
+        }
         function test_changed_draft_asks_before_it_goes() {
             edit("Quarter planning")
             keyClick(Qt.Key_Escape)
@@ -349,6 +377,11 @@ Item {
             app.quits = true
             click("close")
             compare([dismissed.count, editor.asking], [1, true])
+            // A save without an answer would be lost too.
+            click("answer-keep")
+            save()
+            click("close")
+            compare([dismissed.count, editor.asking], [1, false])
         }
         function test_lost_reply_repeats_the_same_save() {
             app.addEvent("2026-03-12")
@@ -378,12 +411,18 @@ Item {
         function test_late_reply_of_a_thrown_away_draft() {
             app.addEvent("2026-03-12")
             type("edit-title", "Choir")
-            save()
-            keyClick(Qt.Key_Escape)
-            click("answer-discard")
-            app.addEvent("2026-03-13")
+            app.receive(fixtures.push_status.push)
+            const first = save()
+            for (const leave of [() => keyClick(Qt.Key_Escape), () => click("back"), () => click("signIn")]) {
+                leave()
+                compare([app.page, editor.asking], ["editor", false])
+            }
+            app.disconnected()
+            app.connected()
+            answer("hello")
+            compare(asked("save_event").pop().operation_id, first.operation_id)
             answer("save_event")
-            compare([app.page, editor.fields().start_date], ["editor", "2026-03-13"])
+            compare(app.page, "calendar")
         }
         function test_deleted_elsewhere_becomes_a_new_event() {
             edit("Pick up parcel")
@@ -394,6 +433,51 @@ Item {
             const again = save()
             compare([again.key, again.seen, again.calendar, again.fields.title], [null, null, first.seen.calendar, "Parcel"])
             verify(again.operation_id !== first.operation_id)
+        }
+        function test_missing_event_that_is_not_deleted_keeps_the_draft_data() {
+            return [{tag: "account_inactive"}, {tag: "busy"}]
+        }
+        function test_missing_event_that_is_not_deleted_keeps_the_draft(data) {
+            edit("Pick up parcel")
+            type("edit-title", "Parcel")
+            const first = save()
+            refuse(data.tag, "Not now.", null)
+            compare([part("remarks").text, part("edit-title").text], ["Not now.", "Parcel"])
+            const again = save()
+            compare([again.operation_id, again.key, again.seen], [first.operation_id, first.key, first.seen])
+        }
+        function test_deleted_event_without_its_calendar_asks_for_one() {
+            edit("Pick up parcel")
+            type("edit-title", "Parcel")
+            const home = save().seen.calendar
+            const other = fixtures.calendars.reply.calendars.filter(each => each.calendar !== home)
+            app.receive({event: "changed", what: ["calendars"]})
+            answer("calendars", {calendars: other})
+            refuse("not_found", "This event no longer exists.", null)
+            compare([editor.calendar, part("calendar").displayText], ["", ""])
+            save()
+            compare(asked("save_event").length, 1)
+            compare(part("remark-calendar").text, "Choose a calendar.")
+            part("calendar").chosen(other[0].calendar)
+            compare(save().calendar, other[0].calendar)
+        }
+        function test_warnings_stay_beside_an_error() {
+            edit("Dinner with Lea")
+            type("edit-notes", "Bring cake")
+            const warning = part("warnings").text
+            compare(warning, "2 guests will be notified. Changed notes lose their formatting.")
+            save()
+            refuse("busy", "The calendar is busy.", null)
+            verify(part("warnings").visible && part("remarks").visible)
+            compare([part("remarks").text, part("warnings").text], ["The calendar is busy.", warning])
+        }
+        function test_early_years_stay() {
+            app.receive({event: "changed", what: ["events"]})
+            answer("range", {events: changed("Quarter planning", {start_date: "0099-03-20", end_date: "0099-03-20"})})
+            edit("Quarter planning")
+            type("edit-title", "Planning")
+            const fields = save().fields
+            compare([fields.start_date, fields.end_date], ["0099-03-20", "0099-03-20"])
         }
         function test_changed_again_takes_the_new_values() {
             app.receive({event: "changed", what: ["events"]})

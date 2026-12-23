@@ -61,6 +61,11 @@ SCENES = {
     "editor-series": "editSeries(); type('start-time', '10'); key(Qt.Key_Tab)",
     "editor-error": "app.addEvent('2026-03-29', '01:30'); type('edit-title', 'Night walk'); type('start-time', '2:30'); refused()",
     "editor-refused": "edit('Quarter planning'); type('edit-title', 'Planning'); refused('not_found', 'This event no longer exists.')",
+    "editor-refused-no-calendar": "edit('Pick up parcel'); type('edit-title', 'Parcel'); onlyOffice();"
+                                  " refused('not_found', 'This event no longer exists.'); findChild(app, 'editor').save()",
+    "editor-error-warnings": "edit('Dinner with Lea'); type('edit-notes', 'Bring the photos and the game'); refused('busy', 'The calendar is busy. Try again in a moment.')",
+    "editor-whole-series": "wholeSeries({}); click('edit-button'); type('start-time', '10')",
+    "editor-saving": "edit('Quarter planning'); type('edit-title', 'Planning'); findChild(app, 'editor').save(); key(Qt.Key_Escape)",
     "editor-discard": "edit('Quarter planning'); type('edit-title', 'Planning'); key(Qt.Key_Escape)",
     "editor-long": "crowded(); edit(longTitle)",
     "event-deleting": "open('Return library books')",
@@ -214,6 +219,10 @@ Item {
             click("edit-button")
             click("answer-edit-series")
             reply("load_series")
+        }
+        function onlyOffice() {
+            app.askCalendars()
+            reply("calendars", {calendars: fixtures.calendars.reply.calendars.slice(0, 1)})
         }
         function refused(code, message) {
             findChild(app, "editor").save()

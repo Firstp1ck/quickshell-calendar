@@ -154,6 +154,11 @@ FocusScope {
         if (!ready || saving || seen && !dirty) return
         asking = false
         fail("", "")
+        if (!seen && !place) {
+            fail("Choose a calendar.", "calendar")
+            calendarPicker.forceActiveFocus()
+            return
+        }
         saving = true
         saveRequested({operation_id: operationId, key: seen?.key ?? null, scope: scope, calendar: seen ? null : calendar,
             fields: fields(), seen: seen})
@@ -167,13 +172,12 @@ FocusScope {
         saving = false
         fail(reply.message, reply.field ?? "")
         // The locked form lost the focus.
-        const place = {start_date: startDay, start_time: startTime, end_date: endDay, end_time: endTime, location: locationField, notes: notesField}
-        const field = place[reply.field] ?? titleField
+        const inputs = {start_date: startDay, start_time: startTime, end_date: endDay, end_time: endTime, location: locationField, notes: notesField}
+        const field = inputs[reply.field] ?? titleField
         field.forceActiveFocus()
         if (reply.code !== "not_found" || !seen || wholeSeries || !calendars.length) return
-        // The event is gone, but the draft can become a new one.
-        const known = calendars.some(each => each.calendar === seen.calendar)
-        calendar = known ? seen.calendar : calendars[0].calendar
+        // The event is gone, but the draft can become a new one. Which other calendar takes it is the user's choice.
+        calendar = place ? seen.calendar : ""
         seen = null
         operationId = newId()
         fail("This event was deleted elsewhere. Saving creates it again.", "")
@@ -197,10 +201,18 @@ FocusScope {
         titleField.forceActiveFocus()
     }
     function back() {
-        if (asking) asking = false
-        else if (dirty) asking = true
+        if (!asking) {
+            leave()
+            return
+        }
+        asking = false
+        focusTitle()
+    }
+    // Every way out asks before a changed draft is lost. A save without an answer may have been stored, so it is waited for.
+    function leave() {
+        if (saving) return
+        if (dirty) asking = true
         else closed()
-        if (!asking) focusTitle()
     }
     function reveal(item) {
         const top = item.mapToItem(form, 0, 0).y
@@ -411,6 +423,7 @@ FocusScope {
                 names: ["calendar"]
                 visible: !editor.seen
                 Picker {
+                    id: calendarPicker
                     objectName: "calendar"
                     Layout.fillWidth: true
                     options: editor.calendars.map(each => ({value: each.calendar, text: [each.name,
@@ -474,7 +487,7 @@ FocusScope {
         id: footer
         anchors.bottom: parent.bottom
         width: parent.width
-        height: Math.max(editor.asking ? question.implicitHeight : remarks.implicitHeight, editor.theme.control)
+        height: Math.max(editor.asking ? question.implicitHeight : messages.implicitHeight, editor.theme.control)
         Question {
             id: question
             anchors.fill: parent
@@ -489,19 +502,31 @@ FocusScope {
             anchors.fill: parent
             visible: !editor.asking
             spacing: editor.theme.gap
-            LabelText {
-                id: remarks
-                objectName: "remarks"
-                // A problem with a field that is not on this page is shown here too.
-                readonly property bool general: !!editor.problem && !["all_day", "start_date", "start_time", "end_date", "end_time", "repeat",
-                    "reminders", "location", "notes"].includes(editor.problemField)
+            ColumnLayout {
+                id: messages
                 Layout.fillWidth: true
-                text: general ? editor.problem : editor.warnings.join(" ")
-                wrapMode: Text.Wrap
-                font.pixelSize: editor.theme.small
-                color: general ? editor.theme.error : editor.theme.warning
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
+                spacing: 2
+                component Message: LabelText {
+                    visible: !!text
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    font.pixelSize: editor.theme.small
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+                Message {
+                    objectName: "remarks"
+                    // A problem with a field that is not on this page is shown here too.
+                    readonly property var fields: ["all_day", "start_date", "start_time", "end_date", "end_time", "repeat",
+                        "reminders", "location", "notes"].concat(editor.seen ? [] : ["calendar"])
+                    text: fields.includes(editor.problemField) ? "" : editor.problem
+                    color: editor.theme.error
+                }
+                Message {
+                    objectName: "warnings"
+                    text: editor.warnings.join(" ")
+                    color: editor.theme.warning
+                }
             }
             ActionButton {
                 id: saveButton

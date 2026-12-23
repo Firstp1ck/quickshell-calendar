@@ -12,7 +12,9 @@ const EDITS = {
 
 function dateText(day, format) {
     // Noon exists on every day, midnight does not in zones that change clocks then.
-    const date = new Date(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8)), 12)
+    const date = new Date(2000, 0, 1, 12)
+    // The constructor takes the years 0 to 99 for 1900 to 1999.
+    date.setFullYear(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, Number(day.slice(8)))
     return date.toLocaleDateString(Qt.locale(), format)
 }
 

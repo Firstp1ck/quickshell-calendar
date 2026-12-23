@@ -59,6 +59,7 @@ Rectangle {
     property var calendars: []
     property string defaultCalendar
     property int seriesAsked: 0 // counts the loaded series, so a cancelled one is ignored
+    property bool toAccounts: false // the editor is left for the accounts page
     property var saving: null // the message of the save without a reply yet
     property bool outdated: false // the draft waits for the current version of its event
     property var status: null
@@ -499,6 +500,11 @@ Rectangle {
         page = "event"
     }
     function openAccounts() {
+        if (page === "editor") {
+            toAccounts = true
+            editor.leave()
+            return
+        }
         report("")
         addProblem = ""
         settingProblems = {}
@@ -514,11 +520,15 @@ Rectangle {
         timeGrid.showWorkday()
     }
     function close() {
-        if (quits && page === "editor" && editor.dirty) editor.back()
+        if (quits && page === "editor" && (editor.dirty || saving)) leaveEditor()
         else dismiss()
     }
+    function leaveEditor() {
+        toAccounts = false
+        editor.back()
+    }
     function back() {
-        if (page === "editor") editor.back()
+        if (page === "editor") leaveEditor()
         else if (page === "event" && eventView.asking) eventView.answer("")
         else if (page === "event") page = origin
         else if (page === "accounts" && accountsView.asking) accountsView.asking = ""
@@ -816,9 +826,10 @@ Rectangle {
                 today: app.today
                 onSaveRequested: message => app.save(message)
                 onClosed: {
-                    app.saving = null
                     app.outdated = false
                     app.page = app.opened ? "event" : "calendar"
+                    if (app.toAccounts) app.openAccounts()
+                    app.toAccounts = false
                 }
             }
             ColumnLayout {
