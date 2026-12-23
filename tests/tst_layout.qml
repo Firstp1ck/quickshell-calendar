@@ -36,6 +36,24 @@ TestCase {
         compare(Layout.days("2026-03-28", 3), ["2026-03-28", "2026-03-29", "2026-03-30"])
     }
 
+    function test_add_months() {
+        compare(Layout.addMonths("2026-03-31", -1), "2026-02-28")
+        compare(Layout.addMonths("2026-12-10", 1), "2027-01-10")
+        compare(Layout.addMonths("2026-01-10", -1), "2025-12-10")
+        compare(Layout.addMonths("2028-01-31", 1), "2028-02-29")
+    }
+
+    function bars(events) {
+        return Layout.spanBars(events, Layout.days("2026-03-09", 7)).map(bar => [bar.event.title, bar.from, bar.to, bar.lane, bar.first, bar.last])
+    }
+    function test_span_bars() {
+        compare(bars([allDay("before", "2026-03-01", "2026-03-08"), allDay("over", "2026-03-06", "2026-03-10"),
+                      timed("one", "09:00", "10:00"), allDay("on", "2026-03-15", "2026-03-20"),
+                      timed("free lane", "09:00", "10:00", "2026-03-11"), allDay("after", "2026-03-16", "2026-03-16")]),
+                [["over", 0, 1, 0, false, true], ["one", 1, 1, 1, true, true], ["on", 6, 6, 0, true, false],
+                 ["free lane", 2, 2, 0, true, true]])
+    }
+
     function parts(event) {
         return Layout.daySegments([event], Layout.days("2026-03-09", 4))
             .map(day => day.map(each => [each.start, each.end, each.first, each.last])[0] ?? null)

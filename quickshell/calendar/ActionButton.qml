@@ -15,6 +15,9 @@ Button {
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     Accessible.name: hint
+    // Whether Enter presses a button depends on the desktop, and a held key must not press twice.
+    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click() }
+    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click() }
     ToolTip.visible: hovered && hint !== text
     ToolTip.delay: 500
     ToolTip.text: hint
