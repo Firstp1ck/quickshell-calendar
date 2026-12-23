@@ -124,7 +124,6 @@ also while the window is closed. The same event in several calendars reminds onc
 The samples in this repository connect the installed calendar to Waybar, Pyprland
 and Hyprland with Lua configuration. Merge them into your own files.
 Installing the calendar never changes these files.
-<!-- check in wave 6: the three samples on a real desktop -->
 
 ![Waybar tooltip with a timeline of the next events](docs/images/hover-timeline.png)
 
@@ -185,7 +184,7 @@ for details.
 ## Remove it
 
 Close the calendar first. A scratchpad keeps running when it is hidden, so show it and
-close it with your Hyprland key for closing windows. <!-- check in wave 6 --> Then run:
+close it with your Hyprland key for closing windows. Then run:
 
 ```sh
 ~/.local/bin/quickshell-calendar --uninstall --purge-data

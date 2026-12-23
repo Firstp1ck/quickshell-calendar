@@ -48,8 +48,7 @@ hold the samples for users.
 - Never name a module `calendar.py`, `secrets.py` or `http.py`. The program folder comes
   first in Python's search path and would hide the standard library.
 
-The reasons and the measured behavior of both providers are in the
-[plan for v0.1.0](plans/planned/v0.1.0-calendar.md).
+The measured behavior of both providers is in [docs/providers.md](docs/providers.md).
 
 ## Tests
 
@@ -143,4 +142,4 @@ See [the release procedure](RELEASING.md).
 
 They do not cover a real compositor, Waybar, Pyprland, a systemd user session,
 notifications or the real providers. Check these on a desktop, with a calendar made for
-testing. <!-- check in wave 6 -->
+testing.

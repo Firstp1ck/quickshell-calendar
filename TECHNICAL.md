@@ -144,7 +144,6 @@ show the same reminder too.
 Install the calendar first with the [quick start](README.md#quick-start). Merge the
 samples into your existing files. Copying a complete sample over your configuration
 would replace unrelated settings.
-<!-- check in wave 6: every step below on a real desktop -->
 
 ### Waybar
 
@@ -221,7 +220,7 @@ An older version refuses a database that a newer one changed.
 
 Close the calendar before you remove it. The scratchpad only hides with `Escape` and its
 close button, so show it and close it with your Hyprland key for closing windows.
-<!-- check in wave 6 --> Also take the module out of Waybar.
+Also take the module out of Waybar.
 
 ```sh
 ~/.local/bin/quickshell-calendar --uninstall
