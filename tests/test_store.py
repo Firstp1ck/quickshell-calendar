@@ -529,6 +529,18 @@ class OutboxTest(StoreCase):
             self.assertEqual(self.update(operation(1), opened, {"title": "Again"}), self.key())
         self.assertEqual([each["title"] for each in self.store.edits()], ["Hike"])
 
+    def test_a_new_series_cannot_move_past_its_last_day(self):
+        def move(day):
+            times = {"all_day": False, "starts": f"2026-03-{day}T09:00:00Z", "ends": f"2026-03-{day}T10:00:00Z"}
+            self.update(operation(day), self.store.find(operation(1)), times)
+        self.store.queue_create(operation(1), HOME, wanted(repeat={"every": "week", "until": "2026-03-12"}))
+        with self.assertRaises(model.Invalid) as caught:
+            move(13)
+        self.assertEqual(caught.exception.field, "repeat")
+        self.assertEqual(self.entry()["wanted"]["starts"], "2026-03-12T09:00:00Z")
+        move(11)
+        self.assertEqual(self.entry()["wanted"]["starts"], "2026-03-11T09:00:00Z")
+
     def confirmed(self, **more):
         """Create an event, keep the draft that an editor opened, and let the provider confirm it."""
         self.store.queue_create(operation(1), HOME, wanted(**more))
