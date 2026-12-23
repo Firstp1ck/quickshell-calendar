@@ -27,6 +27,14 @@ GRAPH_CODES = {400: "ErrorInvalidRequest", 401: "InvalidAuthenticationToken", 40
                404: "ErrorItemNotFound", 412: "ErrorIrresolvableConflict", 429: "ApplicationThrottled"}
 
 
+# Outlook keeps Windows zone names. These two are enough for the tests.
+WINDOWS = {"W. Europe Standard Time": "Europe/Berlin", "Eastern Standard Time": "America/New_York"}
+
+
+def zone_rules(name):
+    return ZoneInfo(WINDOWS.get(name, name))
+
+
 class Failure(Exception):
     def __init__(self, status, reason=None, headers=None):
         super().__init__(status)
@@ -59,14 +67,14 @@ def parse(value):
     if value.get("date"):
         return datetime.fromisoformat(value["date"]).replace(tzinfo=UTC)
     moment = datetime.fromisoformat(value["dateTime"])
-    return moment if moment.tzinfo else moment.replace(tzinfo=ZoneInfo(value["timeZone"]))
+    return moment if moment.tzinfo else moment.replace(tzinfo=zone_rules(value["timeZone"]))
 
 
 def moved(value, days):
     """The same wall time some days later."""
     if value.get("date"):
         return {**value, "date": (date.fromisoformat(value["date"]) + timedelta(days)).isoformat()}
-    zone = ZoneInfo(value["timeZone"])
+    zone = zone_rules(value["timeZone"])
     wall = datetime.fromisoformat(value["dateTime"])
     if wall.tzinfo:
         wall = wall.astimezone(zone).replace(tzinfo=None)
@@ -108,7 +116,7 @@ class Provider:
         """Yield (original start, start day offset) for a series."""
         every, until = self.rule(item.data)
         first = parse(item.data["start"])
-        zone = ZoneInfo(item.data["start"].get("timeZone") or "UTC")
+        zone = zone_rules(item.data["start"].get("timeZone") or "UTC")
         first_day = first.astimezone(zone).date() if not item.data["start"].get("date") else first.date()
         for step in range(MAX_DATES):
             day = next_date(first_day, every, step)
@@ -327,7 +335,7 @@ class Microsoft(Provider):
         for name in ("start", "end"):
             # An all-day event keeps its dates in every zone.
             wall = datetime.fromisoformat(data[name]["dateTime"]) if data.get("isAllDay") \
-                else parse(data[name]).astimezone(ZoneInfo(zone))
+                else parse(data[name]).astimezone(zone_rules(zone))
             data[name] = {"dateTime": wall.strftime("%Y-%m-%dT%H:%M:%S.0000000"), "timeZone": zone}
         body = data.get("body")
         if body and 'outlook.body-content-type="text"' in prefer:
@@ -335,6 +343,8 @@ class Microsoft(Provider):
         version = str(item.version)
         if start is not None:
             data.pop("recurrence", None)
+            # Not measured, so the harder case: only the series itself shows its transactionId.
+            data.pop("transactionId", None)
             change = item.dates.get(start)
             version += f".{change['version'] if change else 1}"
         kind = "seriesMaster" if data.get("recurrence") else "singleInstance" if start is None \
@@ -344,7 +354,7 @@ class Microsoft(Provider):
                 "webLink": f"https://outlook.example.com/calendar/item/{item.id}", **data, "type": kind,
                 "id": item.id if start is None else self.occurrence_id(item, start),
                 "seriesMasterId": item.id if start is not None else None,
-                "originalStartTimeZone": original, "originalEndTimeZone": original,
+                "originalStartTimeZone": data.get("originalStartTimeZone", original), "originalEndTimeZone": original,
                 "@odata.etag": f'W/"{version}"'}
 
     def handle(self, method, path, query, body, headers):
@@ -384,7 +394,7 @@ class Microsoft(Provider):
         items, following = self.page(items, int(query.get("$top", default)), {"page": query.get("$skiptoken", "0")})
         reply = {"value": items}
         if following:
-            reply["@odata.nextLink"] = f"{self.fake.microsoft}{path}?" + urlencode({**query, "$skiptoken": following})
+            reply["@odata.nextLink"] = f"{self.fake.paging_address or self.fake.microsoft}{path}?" + urlencode({**query, "$skiptoken": following})
         return reply
 
     def list(self, calendar, query, prefer):
@@ -444,6 +454,8 @@ class FakeProvider:
         self.lock = threading.Lock()
         self.tokens = {"marker-token-1"}
         self.page_size = None
+        # Set this to let Microsoft's paging links lead to another host.
+        self.paging_address = None
         self.requests = []
         self.writes = []
         self.faults = []
@@ -495,7 +507,8 @@ class FakeProvider:
         """Disturb the next matching requests.
 
         `status` answers without applying the request, `delay` waits before handling it, and `drop` applies it
-        and then closes the connection without an answer.
+        and then closes the connection without an answer. Without any of them the fault only uses up one request,
+        so that a later one can be disturbed.
         """
         with self.lock:
             self.faults += [{"status": status, "method": method, "path": path, "delay": delay, "drop": drop,
