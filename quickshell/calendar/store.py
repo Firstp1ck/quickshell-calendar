@@ -3,7 +3,7 @@
 `event` holds only what a provider confirmed. The outbox has no link to it, so
 refreshing or removing calendars cannot touch an unsent edit.
 """
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 import json
 import os
 from pathlib import Path
@@ -208,8 +208,10 @@ class Store:
     def __init__(self, folder):
         self.folder = prepare_folder(folder)
         path = self.folder / DATABASE
-        # SQLite gives its -wal and -shm files the mode of the database file.
-        os.close(os.open(path, os.O_RDWR | os.O_CREAT, 0o600))
+        # SQLite gives its -wal and -shm files the mode of the database file. Never open that file here: closing it
+        # would drop the locks of every other Store in this process, and another process could remove the WAL in use.
+        with suppress(FileExistsError):
+            os.mknod(path, 0o600)
         path.chmod(0o600)
         self.db = sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None)
         try:

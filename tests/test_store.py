@@ -140,6 +140,15 @@ class StoreCase(unittest.TestCase):
 
 
 class FileTest(StoreCase):
+    def test_opening_it_again_keeps_the_locks_of_this_process(self):
+        # Without its lock on these bytes, another process takes the database for unused and removes the WAL.
+        code = "import fcntl, sys; fcntl.lockf(open(sys.argv[1], 'r+b'), fcntl.LOCK_EX | fcntl.LOCK_NB, 510, 0x40000002)"
+        with Store(self.folder):
+            pass
+        result = subprocess.run([sys.executable, "-c", code, str(self.folder / "calendar.sqlite3")],
+                                capture_output=True, text=True, timeout=20)
+        self.assertIn("BlockingIOError", result.stderr)
+
     def test_modes_under_a_loose_umask(self):
         code = ("import os, sys; os.umask(0o022); sys.path.insert(0, sys.argv[1]); from store import Store\n"
                 "store = Store(sys.argv[2]); store.apply_accounts([])\n"

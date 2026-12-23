@@ -223,7 +223,8 @@ class PurgeTest(DeploymentCase):
         self.calls()
         helper = subprocess.Popen([sys.executable, str(ROOT / "quickshell/calendar/helper.py")], stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        self.addCleanup(helper.communicate, timeout=10)
+        self.addCleanup(helper.stdout.close)
+        self.addCleanup(helper.wait, timeout=10)
         self.addCleanup(helper.kill)
         helper.stdin.write(b'{"id": 1, "request": "settings"}\n')
         helper.stdin.flush()
