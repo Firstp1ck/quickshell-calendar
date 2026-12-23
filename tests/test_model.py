@@ -28,7 +28,7 @@ def days(starts, ends):
 def opened(event, zone=ZURICH):
     """The event as the editor gets it."""
     return {**{name: event[name] for name in model.TEXTS}, **model.local_times(event, zone), "repeat": None,
-            "version": event["version"]}
+            **{name: event[name] for name in ("version", "guests", "organizer", "notes_formatted", "view_only", "notes_view_only")}}
 
 
 class ZoneTest(unittest.TestCase):
@@ -123,6 +123,19 @@ class EditorTest(unittest.TestCase):
         changed = model.changes(event, seen, {**seen, "end_time": "04:00"}, ZURICH)
         self.assertEqual((changed["starts"], changed["ends"]), ("2026-10-25T01:30:00Z", "2026-10-25T03:00:00Z"))
 
+    def test_event_across_the_repeated_hour_can_be_edited(self):
+        # Half an hour that ends at an earlier wall time than it starts.
+        event = timed("2026-10-25T00:45:00Z", "2026-10-25T01:15:00Z")
+        seen = opened(event)
+        self.assertEqual((seen["start_time"], seen["end_time"]), ("02:45", "02:15"))
+        self.assertEqual(model.changes(event, seen, {**seen, "title": "Shift"}, ZURICH), {"title": "Shift"})
+        longer = model.changes(event, seen, {**seen, "end_time": "03:30"}, ZURICH)
+        self.assertEqual((longer["starts"], longer["ends"]), ("2026-10-25T00:45:00Z", "2026-10-25T02:30:00Z"))
+        earlier = model.changes(event, seen, {**seen, "start_time": "01:30"}, ZURICH)
+        self.assertEqual((earlier["starts"], earlier["ends"]), ("2026-10-24T23:30:00Z", "2026-10-25T01:15:00Z"))
+        rebuilt = model.as_seen({**event, "version": "2"}, seen, ZURICH, "1")
+        self.assertEqual((rebuilt["starts"], rebuilt["ends"]), (event["starts"], event["ends"]))
+
     def test_switching_to_all_day_and_back(self):
         event = timed("2026-03-10T11:00:00Z", "2026-03-10T12:00:00Z")
         seen = opened(event)
@@ -135,10 +148,13 @@ class EditorTest(unittest.TestCase):
                                    "zone": ZURICH})
 
     def test_the_base_is_what_the_user_saw(self):
-        old = timed("2026-03-10T11:00:00Z", "2026-03-10T12:00:00Z", title="Lunch")
-        new = {**old, "version": "2", "title": "Lunch with Tim", "starts": "2026-03-10T11:30:00Z", "guests": 1}
-        self.assertEqual(model.as_seen(new, opened(old), ZURICH), {**old, "guests": 1})
-        self.assertEqual(model.as_seen(new, opened(new), ZURICH), new)
+        old = timed("2026-03-10T11:00:00Z", "2026-03-10T12:00:00Z", title="Lunch", guests=2)
+        new = {**old, "version": "2", "title": "Lunch with Tim", "starts": "2026-03-10T11:30:00Z", "guests": 5,
+               "organizer": "Tim", "notes_formatted": True}
+        self.assertEqual(model.as_seen(new, opened(old), ZURICH, "1"), old)
+        self.assertEqual(model.as_seen(new, opened(old), ZURICH, "7")["version"], "7")
+        with self.assertRaises(Invalid):
+            model.as_seen(new, {**opened(old), "guests": None}, ZURICH, "1")
 
     def test_links(self):
         self.assertEqual(model.safe_link("https://calendar.example.com/a?b=c"), "https://calendar.example.com/a?b=c")
@@ -159,6 +175,26 @@ class SeriesTest(unittest.TestCase):
                          ("2026-01-05T15:30:00Z", "2026-01-05T16:00:00Z"))
         self.assertEqual(model.shift_series("2026-07-06T13:00:00Z", "2026-07-06T14:00:00Z", series["zone"], *minutes),
                          ("2026-07-06T14:30:00Z", "2026-07-06T15:00:00Z"))
+
+    def test_each_side_follows_the_wall_clock_over_a_clock_change(self):
+        shift = lambda starts, ends, *minutes: model.shift_series(starts, ends, ZURICH, *minutes)
+        # March 29: 01:30 to 03:30 is one hour long. Starting at 03:00 leaves half an hour.
+        self.assertEqual(shift("2026-03-29T00:30:00Z", "2026-03-29T01:30:00Z", 90, 0),
+                         ("2026-03-29T01:00:00Z", "2026-03-29T01:30:00Z"))
+        with self.assertRaises(Invalid):
+            shift("2026-03-29T00:30:00Z", "2026-03-29T01:30:00Z", 60, 0)
+        # October 25: 01:30 to 03:30 is three hours long, and one hour later the start is the first 02:30.
+        self.assertEqual(shift("2026-10-24T23:30:00Z", "2026-10-25T02:30:00Z", 60, 60),
+                         ("2026-10-25T00:30:00Z", "2026-10-25T03:30:00Z"))
+        self.assertEqual(shift("2026-10-25T01:30:00Z", "2026-10-25T02:30:00Z", 0, 30),
+                         ("2026-10-25T01:30:00Z", "2026-10-25T03:00:00Z"))
+
+    def test_series_changes(self):
+        series = timed("2026-01-05T14:00:00Z", "2026-01-05T15:00:00Z", zone="America/New_York", title="Team")
+        seen = opened(series)
+        self.assertEqual(model.series_changes(series, seen, {**seen, "title": "All", "start_time": "15:30"}, ZURICH),
+                         {"title": "All", "all_day": False, "starts": "2026-01-05T14:30:00Z", "ends": "2026-01-05T15:00:00Z",
+                          "zone": "America/New_York"})
 
     def test_midnight_in_the_series_zone_is_the_limit(self):
         shift = lambda minutes: model.shift_series("2026-01-06T03:00:00Z", "2026-01-06T04:00:00Z", "America/New_York",

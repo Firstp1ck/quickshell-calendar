@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "quickshell/calendar"))
 from fake_busctl import account
+from helper import event_reply
+from locks import SendLock
 import model
 from store import Store
 
@@ -88,14 +90,14 @@ def seed(folder):
         store.apply_accounts([listed(each) for each in (*GOA_ACCOUNTS, OLD_ACCOUNT)])
         calendar = lambda name, title, writable=True, main=False: {
             "provider_calendar_id": name, "name": title, "writable": writable, "main": main}
-        store.replace_calendars(ANNA, [calendar("home", "Home", main=True), calendar("family", "Family")])
-        store.replace_calendars(WORK, [calendar("office", "Office", main=True)])
-        store.replace_calendars(CLUB, [calendar("matches", "Matches", writable=False)])
-        store.replace_calendars(OLD, [calendar("former", "Former job", main=True)])
+        for account_id, calendars in (
+                (ANNA, [calendar("home", "Home", main=True), calendar("family", "Family")]),
+                (WORK, [calendar("office", "Office", main=True)]),
+                (CLUB, [calendar("matches", "Matches", writable=False)]),
+                (OLD, [calendar("former", "Former job", main=True)])):
+            store.replace_calendars(account_id, calendars, store.account_revision(account_id))
         for calendar_id, events in confirmed().items():
-            for month in MONTHS:
-                store.replace_month(calendar_id, month, [each for each in events if month in model.months_of(each)],
-                                    store.writes(calendar_id))
+            store.replace_months(calendar_id, MONTHS, events, store.calendar_revision(calendar_id))
         for account_id in (ANNA, WORK):
             store.record_sync(account_id)
         store.record_sync(CLUB, "sign_in_needed")
@@ -105,22 +107,37 @@ def seed(folder):
 
 
 def _queue_edits(store):
-    find = lambda calendar_id, event_id: store.find(model.key(*calendar_id, event_id))
     office, home = (WORK, "office"), (ANNA, "home")
+
+    def opened(calendar, event_id):
+        key = model.key(*calendar, event_id)
+        seen = event_reply(store.find(key), ZONE)
+        return key, seen
+
+    def update(operation_id, key, seen, **changes):
+        store.queue_update(operation_id, key, seen, {**seen, **changes}, ZONE)
+
+    def sending(operation_id, lock):
+        store.claim(operation_id, lock)
+        store.record_sent(operation_id, lock)
+
     course = {"title": "Pottery course", "location": "Studio 3", "notes": "", "all_day": False,
               "starts": utc("03-19", "17:00"), "ends": utc("03-19", "19:00"), "zone": ZONE,
               "repeat": {"every": "week", "until": "2026-05-28"}}
     store.queue_create(CREATE, HOME, course)
-    store.queue_update(UPDATE, find(home, "dentist"), {"all_day": False, "starts": utc("03-11", "15:00"),
-                                                       "ends": utc("03-11", "15:45"), "zone": ZONE})
-    store.queue_delete(DELETE, find(home, "library"))
-    store.queue_update(FAILED, find(office, "budget"), {"title": "Budget 2027"})
-    store.fail(FAILED, "refused", "The provider refused this change.")
-    store.queue_update(CONFLICT, find(office, "workshop"), {"title": "Workshop with Bern", "location": "Room 7"})
-    theirs = event("workshop", utc("03-17", "09:00"), utc("03-17", "16:00"), "Workshop day", location="Room 6")
-    store.conflict(CONFLICT, {**theirs, "version": '"workshop-2"'})
-    store.queue_update(GONE, find(office, "training"), {"title": "Safety training, part 1"})
-    store.conflict(GONE, None)
+    update(UPDATE, *opened(home, "dentist"), start_time="16:00", end_time="16:45")
+    store.queue_delete(DELETE, *opened(home, "library"), ZONE)
+    update(FAILED, *opened(office, "budget"), title="Budget 2027")
+    update(CONFLICT, *opened(office, "workshop"), title="Workshop with Bern", location="Room 7")
+    update(GONE, *opened(office, "training"), title="Safety training, part 1")
+    with SendLock(store.folder) as lock:
+        sending(FAILED, lock)
+        store.fail(FAILED, lock, "refused", "The provider refused this change.")
+        theirs = event("workshop", utc("03-17", "09:00"), utc("03-17", "16:00"), "Workshop day", location="Room 6")
+        sending(CONFLICT, lock)
+        store.conflict(CONFLICT, lock, {**theirs, "version": '"workshop-2"'})
+        sending(GONE, lock)
+        store.conflict(GONE, lock, None)
     handover = {"title": "Handover", "location": "", "notes": "", "all_day": False, "starts": utc("03-25", "10:00"),
                 "ends": utc("03-25", "11:00"), "zone": ZONE, "repeat": None}
     store.queue_create(HELD, FORMER, handover)

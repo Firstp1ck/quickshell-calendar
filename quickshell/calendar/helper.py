@@ -61,17 +61,19 @@ def _edit_reply(entry, zone):
     changed = [name for name in (*model.TEXTS, "repeat") if name in wanted] + ["times"] * ("starts" in wanted)
     return {
         "operation_id": entry["operation_id"], "operation": "delete" if deleting else entry["operation"],
-        "scope": entry["scope"], "state": entry["state"], "code": entry["code"], "message": entry["message"],
+        "scope": entry["scope"], "state": "held" if entry["state"] == "waiting" and entry["needs_send"] else entry["state"], "code": entry["code"], "message": entry["message"],
         "changed": changed if entry["operation"] == "update" and not deleting else [],
         "choices": choices(entry), "theirs": theirs and {"version": theirs["version"], **_fields(theirs, zone)},
         "calendar_name": entry["calendar_name"], "account_label": entry["account_label"],
     }
 
 
-def event_order(event):
-    """All-day events first on each day, then by time; longer events first."""
-    return (event["start_date"], not event["all_day"], event["start_time"] or "",
-            -model.date.fromisoformat(event["end_date"]).toordinal(), event["title"], event["key"])
+def event_order(event, zone):
+    """By first day, all-day events first, then by start; of events that start together, the longest first."""
+    first = model.local_times(event, zone)
+    parse = model.date.fromisoformat if event["all_day"] else model.instant
+    length = parse(event["ends"]) - parse(event["starts"])
+    return first["start_date"], not event["all_day"], first["start_time"] or "", -length, event["title"], event["key"]
 
 
 class Helper:
@@ -123,7 +125,7 @@ class Helper:
         except config.ConfigError as exc:
             reply = {"ok": False, "code": "bad_request", "message": str(exc)}
         except Busy:
-            reply = {"ok": False, "code": "busy", "message": "An edit is being sent. Try again in a moment."}
+            reply = {"ok": False, "code": "busy", "message": "The calendar is busy. Try again in a moment."}
         except StoreError as exc:
             reply = {"ok": False, "code": "database", "message": str(exc)}
         except Exception as exc:
@@ -155,14 +157,13 @@ class Helper:
     def accounts(self, _request):
         """List accounts. An unreachable GOA is reported and changes nothing."""
         problem = None
-        try:
-            listed = self.goa.accounts()
-        except GoaError as exc:
-            listed, problem = None, {"code": exc.code, "message": str(exc)}
         zone = model.local_zone()
         with Store(self.folder) as store:
-            if listed is not None and store.apply_accounts(listed):
-                self.changed("accounts", "calendars", "events")
+            try:
+                if store.refresh_accounts(self.goa.accounts):
+                    self.changed("accounts", "calendars", "events")
+            except GoaError as exc:
+                problem = {"code": exc.code, "message": str(exc)}
             edits = [event_reply(event, zone) for event in store.edits()]
             accounts = [{
                 "account": row["id"], "provider": row["provider"], "label": row["label"], "color": row["color"],
@@ -200,7 +201,7 @@ class Helper:
         return {"generation": generation, "start": first, "end": end,
                 "coverage": {"complete": coverage["complete"], "loading": False,
                              "read_at": read_at and model.local_minute(read_at, zone)},
-                "events": sorted((event_reply(event, zone) for event in events), key=event_order)}
+                "events": [event_reply(event, zone) for event in sorted(events, key=lambda each: event_order(each, zone))]}
 
     def set_calendar_visible(self, request):
         with Store(self.folder) as store:
