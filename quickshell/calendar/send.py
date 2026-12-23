@@ -17,9 +17,9 @@ MESSAGES = {
     "deleted": "This new event was saved and then deleted elsewhere. Discard it, or enter it again as a new event.",
     "unclear": "It is not clear whether the provider has this change. Look at the event in the browser before you send it again.",
 }
-TEMPORARY = ("offline", "provider_error", "sign_in_needed")
+TEMPORARY = ("offline", "provider_error", "sign_in_needed", "insecure")
 # These say nothing about the edit, and every other edit of the account would end the same way.
-ACCOUNT_PROBLEMS = ("sign_in_needed", "offline", "no_certificates")
+ACCOUNT_PROBLEMS = ("sign_in_needed", "offline", "insecure", "no_certificates")
 
 
 class Replaced(RuntimeError):

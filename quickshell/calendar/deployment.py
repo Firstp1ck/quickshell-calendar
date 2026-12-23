@@ -213,7 +213,7 @@ def install_app():
     _write(entry_path(), MARKER + f"""[Desktop Entry]
 Type=Application
 Name=Quickshell Calendar
-Comment=Google and Microsoft appointments, also offline
+Comment=Appointments of several calendar accounts, also offline
 Exec={_quoted(str(command_path()), "$", "`").replace(chr(92), chr(92) * 2)}
 Icon=quickshell-calendar
 Terminal=false

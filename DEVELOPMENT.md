@@ -22,8 +22,9 @@ Automated checks use temporary homes and local fakes instead.
 | `Theme.qml` | All colors and sizes |
 | `layout.js`, `words.js` | Date grid and event layout, texts |
 | `helper.py` | Requests of the window, answers and background work |
-| `goa.py` | Accounts and access tokens from GNOME Online Accounts |
-| `transport.py`, `google.py`, `microsoft.py` | Requests to the providers |
+| `goa.py` | Accounts, access tokens and passwords from GNOME Online Accounts |
+| `transport.py`, `google.py`, `microsoft.py`, `caldav.py` | Requests to the providers |
+| `ical.py` | Calendar files of CalDAV: reading, repeat rules, and changes that keep the rest of a file |
 | `model.py`, `windows_zones.py` | Event shape, validation, dates and time zones |
 | `store.py`, `locks.py` | SQLite database with the outbox, file locks between processes |
 | `sync.py`, `send.py` | Reading ranges and sending changes |
@@ -40,7 +41,7 @@ hold the samples for users.
   nothing writes to a provider.
 - Only the holder of the send lock sends. Every change carries the version the user saw,
   so a newer event is never overwritten.
-- Tokens, client secrets, titles, notes and addresses never reach a log, an error text
+- Tokens, passwords, client secrets, titles, notes and addresses never reach a log, an error text
   or `--diagnose`. The only arguments with event data are those of `notify-send` and the
   link for `xdg-open`.
 - Every program of the desktop is started with `host_environment()` from `hostenv.py`,

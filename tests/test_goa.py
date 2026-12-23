@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "quickshell/calendar")]
-from fake_busctl import CLIENT_SECRET, account, write_state
-from goa import Goa, GoaError, SignInNeeded
+from fake_busctl import CLIENT_SECRET, account, password_account, write_state
+from goa import Goa, GoaError, Login, SignInNeeded
 
 FAKE = str(ROOT / "tests/fake_busctl.py")
 
@@ -84,6 +84,30 @@ class GoaTest(unittest.TestCase):
         write_state(self.state, [])
         with self.assertRaises(GoaError):
             self.goa.owner("account_1")
+
+    def test_accounts_with_a_password(self):
+        cloud = password_account("account_1", "https://cloud.example/remote.php/dav", "owncloud", token="marker-pass: 1")
+        write_state(self.state, [cloud, password_account("account_2", "https://dav.example", user="b@mail.example", label="b@mail.example")])
+        self.assertEqual([(each["provider"], each["identity"], each["label"]) for each in self.goa.accounts()],
+                         [("owncloud", "anna@cloud.example", "anna@cloud.example"), ("webdav", "b@mail.example", "b@mail.example")])
+        login = self.goa.login("account_1")
+        self.assertEqual(login, Login("https://cloud.example/remote.php/dav", "anna", "marker-pass: 1"))
+        self.assertNotIn("marker-", repr(login))
+        self.assertEqual(self.goa.owner("account_1"), ("owncloud", "anna@cloud.example"))
+        with self.assertRaises(GoaError) as caught:
+            self.goa.token_after_refusal("account_1", login)
+        self.assertNotIsInstance(caught.exception, SignInNeeded)
+        write_state(self.state, [{**cloud, "token_after_ensure": "marker-pass: 2"}])
+        self.assertEqual(self.goa.token_after_refusal("account_1", login).password, "marker-pass: 2")
+        write_state(self.state, [{**cloud, "token_error": True, "ensure_error": True, "attention_after_ensure": True}])
+        with self.assertRaises(SignInNeeded) as caught:
+            self.goa.login("account_1")
+        self.assertNotIn(CLIENT_SECRET, "".join(traceback.format_exception(caught.exception)))
+        # Without the calendar there is no address.
+        write_state(self.state, [{**cloud, "calendar_disabled": True}])
+        with self.assertRaises(GoaError):
+            self.goa.login("account_1")
+        self.assertNotIn("marker-", Path(f"{self.state}.calls").read_text())
 
     def test_closing_ends_a_running_call_and_allows_no_other(self):
         write_state(self.state, [account("account_1")], delay=20)

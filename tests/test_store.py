@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT / "quickshell/calendar"))
 from helper import event_reply
 from locks import Busy, SendLock
 import model
-from store import ACCOUNT_COLORS, Outdated, Refused, Store, StoreError
+from store import ACCOUNT_COLORS, MIGRATIONS, Outdated, Refused, Store, StoreError
 
 ZONE = "Europe/Zurich"
 ANNA = {"goa_id": "account_1", "provider": "google", "identity": "anna@example.com", "label": "Anna",
@@ -159,6 +159,26 @@ class FileTest(StoreCase):
             result = subprocess.run([sys.executable, "-c", code, str(ROOT / "quickshell/calendar"), str(folder)],
                                     capture_output=True, text=True, timeout=20)
             self.assertEqual(result.stdout.strip(), str(["0o700", "0o600", "0o600", "0o600"]), result.stderr)
+
+    def test_an_older_database_keeps_everything(self):
+        folder = self.folder.parent / "older"
+        with patch("store.MIGRATIONS", MIGRATIONS[:2]), Store(folder) as store:
+            store.apply_accounts([ANNA, TIM])
+            store.replace_calendars(ANNA_ID, [{"provider_calendar_id": "home", "name": "Home", "writable": True, "main": True}],
+                                    store.account_revision(ANNA_ID))
+            store.replace_months(HOME, [MARCH], [event()], store.calendar_revision(HOME))
+            tables = [row[0] for row in store.db.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")]
+            rows = lambda each: {name: [tuple(row) for row in each.db.execute(f"SELECT * FROM {name}")] for name in tables}
+            before = rows(store)
+            with self.assertRaises(sqlite3.IntegrityError):
+                store.db.execute("UPDATE account SET provider = 'webdav'")
+        with Store(folder) as store:
+            self.assertEqual(rows(store), before)
+            self.assertEqual(store.db.execute("PRAGMA foreign_key_check").fetchall(), [])
+            store.apply_accounts([{**ANNA, "goa_id": "account_5", "provider": "webdav"}])
+            # Rows still go away with their account.
+            store.db.execute("DELETE FROM account")
+            self.assertEqual(store.db.execute("SELECT count(*) FROM event").fetchone()[0], 0)
 
     def test_newer_database_is_left_alone(self):
         self.store.db.execute("PRAGMA user_version = 99")

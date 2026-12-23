@@ -18,7 +18,14 @@ CLIENT_SECRET = "marker-client-secret"
 def account(account_id, provider="google", identity="anna@example.com", **changes):
     return {"id": account_id, "provider": provider, "identity": identity, "label": identity, "attention": False,
             "calendar_disabled": False, "token": "marker-token-1", "token_error": False, "ensure_error": False,
-            "attention_after_ensure": None, "token_after_ensure": None, **changes}
+            "attention_after_ensure": None, "token_after_ensure": None, "uri": None, "user": None, **changes}
+
+
+def password_account(account_id, address, provider="webdav", user="anna", **changes):
+    """An account with a password, which takes the place of the token. GOA writes the user name into the address."""
+    scheme, _, rest = address.partition("://")
+    host = rest.partition("/")[0]
+    return account(account_id, provider, f"{user}@{host}", **{"user": user, "uri": f"{scheme}://{user}@{rest}", **changes})
 
 
 def write_state(path, accounts, available=True, delay=0):
@@ -40,7 +47,7 @@ def managed_objects(accounts):
         objects[f"/org/gnome/OnlineAccounts/Accounts/{each['id']}"] = {
             "org.gnome.OnlineAccounts.Account": {
                 "Id": value("s", each["id"]), "ProviderType": value("s", each["provider"]),
-                "Identity": value("s", each["identity"]), "PresentationIdentity": value("s", each["label"]),
+                "Identity": value("s", each["user"] or each["identity"]), "PresentationIdentity": value("s", each["label"]),
                 "AttentionNeeded": value("b", each["attention"]),
                 "CalendarDisabled": value("b", each["calendar_disabled"])},
             "org.gnome.OnlineAccounts.OAuth2Based": {"ClientId": value("s", "client"),
@@ -75,10 +82,19 @@ def main():
             fail("Call failed: No such object path")
         if (verb, method) == ("get-property", "AttentionNeeded"):
             reply = {"type": "b", "data": found["attention"]}
-        elif (verb, arguments[6:]) == ("get-property", ["ProviderType", "Identity"]):
+        elif (verb, arguments[6:]) == ("get-property", ["ProviderType", "Identity", "PresentationIdentity"]):
             # The real program writes one line for each property.
             print(json.dumps({"type": "s", "data": found["provider"]}))
-            reply = {"type": "s", "data": found["identity"]}
+            print(json.dumps({"type": "s", "data": found["user"] or found["identity"]}))
+            reply = {"type": "s", "data": found["label"]}
+        elif (verb, arguments[5:]) == ("get-property", ["org.gnome.OnlineAccounts.Account", "Identity"]):
+            reply = {"type": "s", "data": found["user"]}
+        elif (verb, arguments[5:]) == ("get-property", ["org.gnome.OnlineAccounts.Calendar", "Uri"]) and not found["calendar_disabled"]:
+            reply = {"type": "s", "data": found["uri"]}
+        elif (verb, arguments[5:]) == ("call", ["org.gnome.OnlineAccounts.PasswordBased", "GetPassword", "s", ""]):
+            if found["token_error"]:
+                fail(f"Call failed: password refused {CLIENT_SECRET}")
+            reply = {"type": "s", "data": [found["token"]]}
         elif (verb, method) == ("call", "GetAccessToken"):
             if found["token_error"]:
                 fail(f"Call failed: token refused {CLIENT_SECRET}")

@@ -482,7 +482,7 @@ class ProblemTest(SendCase):
 
     def test_a_deleted_new_event_that_arrives_late(self):
         for provider in BOTH:
-            with self.subTest(provider=provider), patch("transport.TIMEOUT_SECONDS", 0.5):
+            with self.subTest(provider=provider), patch("transport.Transport.timeout", 0.5):
                 self.take_writes()
                 key = self.create(provider)
                 self.fake.fault(method="POST", delay=1.2)

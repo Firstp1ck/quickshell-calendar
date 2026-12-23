@@ -74,7 +74,7 @@ A failed request answers `{"reply", "ok": false, "code", "message"}`. `message` 
 | `notes_view_only` | object or null | The same for the notes alone |
 | `edit` | object or null | The open edit; see below. Null means everything shown is confirmed by the provider. |
 
-Reasons for `view_only`: `read_only_calendar`, `other_organizer`, `special_type`, `locked`. The reason for `notes_view_only` is `online_meeting`.
+Reasons for `view_only`: `read_only_calendar`, `other_organizer`, `special_type`, `locked`, `unknown_rule`. The reason for `notes_view_only` is `online_meeting`.
 
 An event with an end earlier than its start on the same day is possible on the night clocks go back. `layout.js` handles it.
 
@@ -127,11 +127,11 @@ No fields. Asks GNOME Online Accounts and stores the answer. Send the next one o
 - `goa_problem`: null, or `{"code", "message"}` with the code `goa_unavailable`. The accounts are then the ones known before.
 - `accounts`: a list of
   - `account`, `label`, `color`
-  - `provider`: `google` or `ms_graph`
+  - `provider`: `google`, `ms_graph`, `owncloud` (Nextcloud) or `webdav` (any other CalDAV server)
   - `state`: `active`, `off` (switched off here), `off_in_goa` (calendar switched off in GNOME Online Accounts) or `removed`. A removed account is listed only while it has open edits.
   - `attention`: true when the account needs a new sign-in
   - `synced_at`: local moment of the last complete sync, or null
-  - `problem`: null, or `{"code", "message"}` from the last sync with one of the codes `sign_in_needed`, `offline`, `no_access`, `provider_error`, `incomplete`, `no_certificates`
+  - `problem`: null, or `{"code", "message"}` from the last sync with one of the codes `sign_in_needed`, `offline`, `no_access`, `provider_error`, `incomplete`, `no_certificates`, `insecure`
   - `edits`: every open edit of this account as a complete event with `edit` set, oldest first, whatever its date. Events of hidden calendars are included.
 
 ### `calendars` (wave 1)
@@ -188,6 +188,7 @@ Changed `reminders` are refused with `invalid` and the field `reminders` when th
 - Each value is a whole number from 0 to 40320, which is four weeks.
 - `google` takes up to five values, and null, which also replaces the event's own e-mail reminders by the calendar's.
 - `ms_graph` takes one value at most, and null only for a new event. An existing event cannot go back to the calendar's default.
+- `owncloud` and `webdav` take up to five values. They have no default, so null means none for a new event and is refused for an existing one.
 
 Reply: `key`. The edit is stored when the reply arrives; sending follows by itself, and its result arrives as `changed`. With `scope` `series`, `start_date`, `end_date`, `all_day` and `repeat` must stay as they were.
 

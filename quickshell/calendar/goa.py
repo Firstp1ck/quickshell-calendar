@@ -1,17 +1,21 @@
-"""Accounts and access tokens from GNOME Online Accounts.
+"""Accounts, access tokens and passwords from GNOME Online Accounts.
 
-Raw replies can hold tokens and a client secret, so they never leave this module,
+Raw replies can hold tokens, passwords and a client secret, so they never leave this module,
 not even inside an error.
 """
+from dataclasses import dataclass, field
 import json
 import re
 import subprocess
 import threading
+from urllib.parse import urlsplit
 from hostenv import host_environment
 
 SERVICE = "org.gnome.OnlineAccounts"
 ROOT = "/org/gnome/OnlineAccounts"
-PROVIDERS = ("google", "ms_graph")
+# Nextcloud, and "Calendar, Contacts and Files" for any other CalDAV server.
+PASSWORD_PROVIDERS = ("owncloud", "webdav")
+PROVIDERS = ("google", "ms_graph", *PASSWORD_PROVIDERS)
 TIMEOUT_SECONDS = 20
 
 
@@ -22,6 +26,14 @@ class GoaError(RuntimeError):
 
 class SignInNeeded(GoaError):
     code = "sign_in_needed"
+
+
+@dataclass(frozen=True)
+class Login:
+    """What a server with a password needs."""
+    address: str
+    user: str
+    password: str = field(repr=False)
 
 
 class Goa:
@@ -50,9 +62,12 @@ class Goa:
                     continue
                 read = lambda name, kind: self._typed(account[name]["data"], kind)
                 # GOA can present one account under the address of another. The identity is the address of the sign-in.
-                identity = read("Identity", str)
+                identity, provider = read("Identity", str), read("ProviderType", str)
                 label = identity if "@" in identity else read("PresentationIdentity", str)
-                found.append({"goa_id": read("Id", str), "provider": read("ProviderType", str),
+                if provider in PASSWORD_PROVIDERS:
+                    # A user name alone can exist on several servers. The other name has the server in it.
+                    identity = read("PresentationIdentity", str)
+                found.append({"goa_id": read("Id", str), "provider": provider,
                               "identity": identity, "label": label,
                               "attention": read("AttentionNeeded", bool),
                               "calendar_on": not read("CalendarDisabled", bool)})
@@ -69,21 +84,37 @@ class Goa:
             self._check_sign_in(goa_id)
             raise GoaError("GNOME Online Accounts cannot give access right now.") from None
 
+    def login(self, goa_id):
+        """Return the address, user name and password of an account. The errors are those of token()."""
+        path = self._path(goa_id)
+        try:
+            address, user = (self._typed(self._data("get-property", path, f"{SERVICE}.{interface}", name), str)
+                             for interface, name in (("Calendar", "Uri"), ("Account", "Identity")))
+            # The argument has no meaning for these accounts.
+            data = self._data("call", path, SERVICE + ".PasswordBased", "GetPassword", "s", "")
+            parts = urlsplit(address)
+            # GOA writes the user name into the address.
+            address = parts._replace(netloc=parts.netloc.rpartition("@")[2], query="", fragment="").geturl()
+            return Login(address, user, self._typed(data[0], str))
+        except (GoaError, IndexError, KeyError, TypeError, ValueError):
+            self._check_sign_in(goa_id)
+            raise GoaError("GNOME Online Accounts cannot give access right now.") from None
+
     def token_after_refusal(self, goa_id, refused):
-        """Return a new token after a 401. An unchanged token means a temporary refusal."""
+        """Return a new token or login after a 401. An unchanged one means a temporary refusal."""
         self._check_sign_in(goa_id)
-        token = self.token(goa_id)
+        token = self.login(goa_id) if isinstance(refused, Login) else self.token(goa_id)
         if token == refused:
             raise GoaError("The provider refused access for now.")
         return token
 
     def owner(self, goa_id):
         """The provider and the identity that a GOA ID has now."""
-        names = ("ProviderType", "Identity")
+        names = ("ProviderType", "Identity", "PresentationIdentity")
         answers = self._answers("get-property", self._path(goa_id), SERVICE + ".Account", *names)
         try:
-            provider, identity = (self._typed(answer["data"], str) for answer in answers)
-            return provider, identity
+            provider, identity, presented = (self._typed(answer["data"], str) for answer in answers)
+            return provider, presented if provider in PASSWORD_PROVIDERS else identity
         except (KeyError, TypeError, ValueError):
             raise GoaError("GNOME Online Accounts gave an unexpected answer.") from None
 

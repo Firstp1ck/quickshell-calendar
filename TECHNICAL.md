@@ -58,9 +58,27 @@ command opens the window.
 
 ## Accounts
 
-**Add account** opens the window of GNOME Online Accounts. The types **Google** and
-**Microsoft 365** work. Other types there, such as Microsoft Exchange, are not shown
-in the calendar. You can add any number of accounts. Each one gets its own color.
+**Add account** opens the window of GNOME Online Accounts. You can add any number of
+accounts. Each one gets its own color. These types work:
+
+| Type in GNOME Online Accounts | For |
+| --- | --- |
+| **Google** | Google Calendar |
+| **Microsoft 365** | Outlook.com and Microsoft 365 |
+| **Nextcloud** | Nextcloud. With two-factor sign-in, make an app password in Nextcloud first |
+| **Calendar, Contacts and Files** | Any other CalDAV server, such as Radicale. Many mail providers want an app password |
+
+Other types there, such as Microsoft Exchange, are not shown in the calendar.
+
+CalDAV was tested with Nextcloud 35 and Radicale. For these accounts:
+
+- The server needs `https` with a valid certificate, also if you accepted another one in
+  GNOME Online Accounts. Without it the account shows "The connection to this server is
+  not secure". Plain `http` works only for a server on this computer.
+- The server has to accept the password with Basic authentication. Digest does not work.
+- The calendar works out repeating events itself. An event with a rule that it does not
+  know, such as every hour, is view-only and shows only its first date.
+- There is no **Calendar default** for reminders, and no **Open in browser**.
 
 - Switch an account off in the calendar to stop reading it. Its stored events are
   deleted from this computer. The provider keeps them, and switching the account on
@@ -93,7 +111,7 @@ on and off.
 ## Changes and conflicts
 
 A saved change is stored on this computer first and then sent. The calendar never
-changes anything at Google or Microsoft unless you saved or deleted an event.
+changes anything at a provider unless you saved or deleted an event.
 
 - **Waiting** changes are sent as soon as there is a connection.
 - **Conflict:** the event was changed somewhere else since you saw it. Open the event
@@ -108,8 +126,8 @@ Know these limits before you edit:
 - Microsoft does not check the version of an event when it is deleted. The calendar
   compares the event right before that. A change that someone makes in the moment
   between the two requests is deleted with the event.
-- Changing the time of a whole series brings back single dates that you changed or
-  deleted. With Google, a new title for the series also replaces titles that you
+- With Google and Microsoft, changing the time of a whole series brings back single
+  dates that you changed or deleted. With CalDAV they stay. With Google, a new title for the series also replaces titles that you
   changed on single dates. The editor warns you before you save.
 - Changing a whole series needs a connection. Its start cannot move to another day.
 - If an event has guests, the provider notifies them when you change or delete it.
@@ -195,12 +213,14 @@ settings, says so and leaves the file alone until you change a setting in the wi
 
 ## Privacy
 
-- **Services:** requests go to `www.googleapis.com` and `graph.microsoft.com`, only
-  for accounts that are switched on. GNOME Online Accounts does the sign-in on its own
+- **Services:** requests go to `www.googleapis.com`, `graph.microsoft.com` and the CalDAV
+  servers of your accounts, only for accounts that are switched on. GNOME Online Accounts does the sign-in on its own
   and contacts the providers for that. A `https_proxy` set in your environment is used.
-- **Sign-in:** the refresh token and any password stay in GNOME Online Accounts and
-  your keyring. The calendar gets an access token for each sync, keeps it in memory and
-  never writes it to a file, a log or a program argument.
+- **Sign-in:** GNOME Online Accounts keeps the sign-in in your keyring. The calendar gets
+  an access token for each sync, or the password of a CalDAV account. It keeps them in
+  memory and never writes them to a file, a log or a program argument. A password goes
+  only to the server of its account, never to another one that the server points to. The
+  one exception is iCloud, which uses several servers under `icloud.com`. It was not tested.
 - **On disk:** the database holds account addresses, calendar names, and the titles,
   times, places, notes, organizer names, number of guests and reminders of your events.
   The addresses of guests are not stored. The folder has the mode 0700 and the database
@@ -248,7 +268,9 @@ Start with this command. It changes nothing:
 - **"GNOME Online Accounts is not available":** install the package from the table and
   log in again. `programs` in the output shows what is missing.
 - **No account after signing in:** check that **Calendar** is switched on for it in
-  GNOME Online Accounts, and that its type is Google or Microsoft 365.
+  GNOME Online Accounts, and that its type is in the table under [Accounts](#accounts).
+- **"The connection to this server is not secure":** the CalDAV server has no `https`, or
+  its certificate has expired, is self-signed or belongs to another name.
 - **The sign-in is lost after a restart:** no Secret Service is running, or your keyring
   is locked.
 - **No reminders:** `notifications` in the output says whether a notification service

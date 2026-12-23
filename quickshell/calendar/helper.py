@@ -38,6 +38,7 @@ ACCOUNT_PROGRAMS = (["gnome-online-accounts-gtk"], ["gnome-control-center", "onl
 PROBLEMS = {
     "sign_in_needed": "This account needs a new sign-in.",
     "offline": "No connection.",
+    "insecure": "The connection to this server is not secure. It needs https with a valid certificate.",
     "no_access": "The provider refused access.",
     "provider_error": "The provider had a problem.",
     "incomplete": "Not every event could be read.",

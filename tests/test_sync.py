@@ -149,7 +149,7 @@ class PassTest(SyncCase):
         self.fake.add_event("google", "home", google("Lunch"))
         self.fake.add_event("google", "club", google("Match"))
         self.fake.fault(delay=2, path="/calendars/club")
-        with patch("transport.TIMEOUT_SECONDS", 0.5):
+        with patch("transport.Transport.timeout", 0.5):
             self.sync.run()
         self.assertEqual((self.titles(), self.account()["problem"]), (["Lunch"], "provider_error"))
 
@@ -228,7 +228,7 @@ class AccessTest(SyncCase):
 
     def test_the_identity_is_checked_again_for_a_new_token(self):
         self.goa(account("account_1", identity="tim@example.com", token_after_ensure="marker-token-2"))
-        access = Access(self.sync.goa, {"id": ANNA, "goa_id": "account_1"})
+        access = Access(self.sync.goa, {"id": ANNA, "goa_id": "account_1", "provider": "google"})
         access.current = "marker-token-1"
         with self.assertRaises(Replaced):
             access.renew("marker-token-1")
@@ -282,7 +282,7 @@ class AccessTest(SyncCase):
 
     def test_requests_that_share_a_refused_token_renew_it_once(self):
         self.goa(account("account_1", token_after_ensure="marker-token-2"))
-        access = Access(self.sync.goa, {"id": ANNA, "goa_id": "account_1"})
+        access = Access(self.sync.goa, {"id": ANNA, "goa_id": "account_1", "provider": "google"})
         refused = access.token()
         access.renew(refused)
         access.renew(refused)

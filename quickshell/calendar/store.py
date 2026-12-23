@@ -158,6 +158,34 @@ MIGRATIONS = ((
         minutes INTEGER NOT NULL,
         PRIMARY KEY (event_key, starts, minutes)
     ) WITHOUT ROWID""",
+), (
+    # More providers. SQLite can change a check only with a new table. See _migrate() for the rows that point to it.
+    """CREATE TABLE new_account (
+        id TEXT PRIMARY KEY,
+        goa_id TEXT NOT NULL,
+        provider TEXT NOT NULL CHECK (provider IN ('google', 'ms_graph', 'owncloud', 'webdav')),
+        identity TEXT NOT NULL,
+        label TEXT NOT NULL,
+        color TEXT NOT NULL CHECK (color GLOB '#[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'),
+        present INTEGER NOT NULL DEFAULT 1 CHECK (present IN (0, 1)),
+        calendar_on INTEGER NOT NULL CHECK (calendar_on IN (0, 1)),
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+        attention INTEGER NOT NULL CHECK (attention IN (0, 1)),
+        -- Whether the provider answered in the last sync, whatever it said. Null when that was not found out.
+        online INTEGER CHECK (online IN (0, 1)),
+        synced_at TEXT,
+        problem TEXT,
+        revision INTEGER NOT NULL,
+        state TEXT NOT NULL GENERATED ALWAYS AS (CASE
+            WHEN NOT present THEN 'removed' WHEN NOT calendar_on THEN 'off_in_goa'
+            WHEN NOT enabled THEN 'off' ELSE 'active' END) VIRTUAL
+    )""",
+    """INSERT INTO new_account (id, goa_id, provider, identity, label, color, present, calendar_on, enabled, attention,
+        online, synced_at, problem, revision)
+        SELECT id, goa_id, provider, identity, label, color, present, calendar_on, enabled, attention,
+        online, synced_at, problem, revision FROM account ORDER BY rowid""",
+    "DROP TABLE account",
+    "ALTER TABLE new_account RENAME TO account",
 ))
 
 # A request without an answer may be carried out by the provider for this long after it left.
@@ -216,8 +244,8 @@ class Store:
         self.db = sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None)
         try:
             self.db.row_factory = sqlite3.Row
-            self.db.execute("PRAGMA foreign_keys = ON")
             self._migrate()
+            self.db.execute("PRAGMA foreign_keys = ON")
             if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
                 self.db.execute("PRAGMA journal_mode = WAL")
         except BaseException:
@@ -231,9 +259,11 @@ class Store:
         self.db.close()
 
     def _migrate(self):
+        """Bring the database up to date. Foreign keys are off, so a replaced table does not take its calendars and events along."""
         version = self.db.execute("PRAGMA user_version").fetchone()[0]
         if version == len(MIGRATIONS):
             return
+        self.db.execute("PRAGMA foreign_keys = OFF")
         with self._write():
             # Another process may have finished the migration while this one waited.
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
@@ -1242,12 +1272,12 @@ class ReadOnlyStore(Store):
 
 
 def _check_reminders(provider, wanted, new=False):
-    """Microsoft knows one reminder, and the calendar's default only while an event is created."""
-    if provider != "ms_graph" or "reminders" not in wanted:
+    """Only Google can go back to the calendar's default, and Microsoft knows one reminder."""
+    if provider == "google" or "reminders" not in wanted:
         return
     if wanted["reminders"] is None and not new:
         raise model.Invalid("reminders", "Choose a time or None. This event cannot go back to the calendar default.")
-    if len(wanted["reminders"] or []) > 1:
+    if provider == "ms_graph" and len(wanted["reminders"] or []) > 1:
         raise model.Invalid("reminders", "Microsoft events can have only one reminder.")
 
 

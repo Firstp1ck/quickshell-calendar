@@ -24,3 +24,9 @@ Measured on 2026-12-23 with GOA tokens in disposable calendars, one Google accou
 Not measured: a repeated Microsoft create after a long time, series with custom zone names, events with guests, and shared calendars.
 
 The app's own sending code was then run against both real accounts, in one disposable calendar each: 57 of 57 checks passed. They cover single, all-day and repeating events, reminders, special characters in notes, conflicts, lost answers, clock changes, and moving a Microsoft series that has a Windows zone name.
+
+## CalDAV
+
+Measured on 2026-12-23 with `caldav.py` against Nextcloud 35.0.4 and Radicale in containers, with one disposable calendar each: 24 of 24 checks passed on both. They cover finding the calendars, files from other programs, single, all-day and repeating events, one changed and one deleted date, moving a series, old versions, and reminders. For two ranges the dates were compared with those that the server works out itself (`expand`). Nextcloud takes a zone name that it does not know as UTC, although the file describes the zone. `ical.py` and Radicale follow the description.
+
+Not measured: iCloud, Fastmail, mailbox.org and other hosted services, and events with invitations.

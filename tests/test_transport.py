@@ -97,7 +97,7 @@ class TransportTest(unittest.TestCase):
         self.assertEqual((len(self.fake.requests), self.access.tokens), (4, ["marker-token-3"]))
 
     def test_one_time_limit_for_the_whole_answer(self):
-        with patch("transport.TIMEOUT_SECONDS", 1):
+        with patch("transport.Transport.timeout", 1):
             for fault in ({"delay": 0.8, "cut": 3}, {"delay": 0.8, "cut": 3, "status": 400}, {"delay": 3}):
                 with self.subTest(**fault):
                     self.fake.fault(**fault)
@@ -111,7 +111,7 @@ class TransportTest(unittest.TestCase):
         def slow(*arguments, **more):
             time.sleep(1.5)
             return connect(*arguments, **more)
-        with patch("transport.TIMEOUT_SECONDS", 0.3), patch("socket.create_connection", slow):
+        with patch("transport.Transport.timeout", 0.3), patch("socket.create_connection", slow):
             began = time.monotonic()
             self.assertEqual(self.refused(), ("offline", None))
             self.assertLess(time.monotonic() - began, 1.2)
@@ -121,7 +121,7 @@ class TransportTest(unittest.TestCase):
     def test_an_unfinished_tunnel_or_handshake_is_closed(self):
         for begin, proxy in ((b"HTTP/1.1 200 OK\r\nX-Slow: ", True), (b"", False)):
             with self.subTest(proxy=proxy), socket.create_server(("127.0.0.1", 0)) as server, \
-                    patch("transport.TIMEOUT_SECONDS", 0.3), patch.dict(os.environ, no_proxy="", NO_PROXY=""):
+                    patch("transport.Transport.timeout", 0.3), patch.dict(os.environ, no_proxy="", NO_PROXY=""):
                 address = f"127.0.0.1:{server.getsockname()[1]}"
                 if proxy:
                     os.environ["https_proxy"] = "http://" + address
@@ -175,7 +175,7 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(self.refused(), ("provider_error", None))
 
     def test_slow_dropped_and_missing_answers(self):
-        with patch("transport.TIMEOUT_SECONDS", 0.2):
+        with patch("transport.Transport.timeout", 0.2):
             self.fake.fault(delay=1)
             began = time.monotonic()
             self.assertEqual(self.refused(), ("provider_error", None))
@@ -289,7 +289,7 @@ class WriteTest(unittest.TestCase):
         for fault in ({"status": 500}, {"status": 503}, {"status": 408}, {"status": 302, "headers": {"Location": "/"}}, {"drop": True}):
             with self.subTest(**fault):
                 self.assertFalse(self.failure(**fault)[1])
-        with patch("transport.TIMEOUT_SECONDS", 0.3):
+        with patch("transport.Transport.timeout", 0.3):
             self.assertEqual(self.failure(delay=1), ("provider_error", False))
 
     def test_only_the_expected_success_settles_a_change(self):

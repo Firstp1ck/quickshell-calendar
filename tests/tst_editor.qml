@@ -276,6 +276,8 @@ Item {
             verify(!warnings().includes("Titles"))
             editor.accounts = app.accounts.map(each => Object.assign({}, each, {provider: "google"}))
             verify(warnings().includes("Titles you changed on single dates"))
+            editor.accounts = app.accounts.map(each => Object.assign({}, each, {provider: "webdav"}))
+            verify(!warnings().includes("Dates you changed") && !warnings().includes("Titles"))
             editor.accounts = Qt.binding(() => app.accounts ?? [])
         }
         function test_reminder_choices() {
@@ -284,6 +286,9 @@ Item {
             compare(texts(), ["Calendar default", "None", "At start", "5 minutes before", "10 minutes before", "15 minutes before",
                               "30 minutes before", "1 hour before", "2 hours before", "1 day before"])
             compare(part("reminder").displayText, "Calendar default")
+            editor.accounts = app.accounts.map(each => Object.assign({}, each, {provider: "owncloud"}))
+            compare([texts()[0], texts().length, part("reminder").displayText, editor.fields().reminders], ["None", 9, "None", []])
+            editor.accounts = Qt.binding(() => app.accounts ?? [])
             app.page = "calendar"
             wait(5)
             edit("Quarter planning") // Microsoft

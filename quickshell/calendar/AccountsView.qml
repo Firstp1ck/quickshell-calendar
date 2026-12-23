@@ -185,7 +185,7 @@ FocusScope {
                 LabelText {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
-                    text: "Sign in to Google or Microsoft in the window of Online Accounts. Your calendars then appear here."
+                    text: "Sign in to Google, Microsoft, Nextcloud or another CalDAV server in the window of Online Accounts. Your calendars then appear here."
                     wrapMode: Text.Wrap
                 }
             }

@@ -27,6 +27,7 @@ VIEW_ONLY = {
     "other_organizer": "Someone else organises this event.",
     "special_type": "This kind of event can only be changed in the browser.",
     "locked": "This event is locked.",
+    "unknown_rule": "This event repeats in a way that this calendar does not know, so it cannot be changed here.",
     "online_meeting": "The notes hold the online meeting details and can only be changed in the browser.",
 }
 

@@ -51,13 +51,15 @@ FocusScope {
         // Google does not tell guests about a reminder.
         if (changed.some(name => name !== "reminders" || provider !== "google")) list.push(Words.guestText(seen))
         if (changed.includes("notes") && seen.notes_formatted) list.push("Changed notes lose their formatting.")
-        if (wholeSeries && changed.includes("times")) list.push("Dates you changed or deleted on their own come back with the new time.")
+        if (wholeSeries && changed.includes("times") && !Words.isCalDav(provider)) list.push("Dates you changed or deleted on their own come back with the new time.")
         if (wholeSeries && changed.includes("title") && provider === "google") list.push("Titles you changed on single dates are replaced.")
         return list.filter(Boolean)
     }
+    // A new event starts with the calendar's default, which is none with CalDAV.
+    readonly property var chosenReminders: reminders === null && Words.isCalDav(provider) ? [] : reminders
     readonly property var reminderOptions: {
-        // Microsoft has no such value for an event that exists.
-        const values = isNew || provider === "google" ? [null, []] : [[]]
+        // Microsoft has no calendar default for an event that exists, and CalDAV has none at all.
+        const values = provider === "google" || isNew && !Words.isCalDav(provider) ? [null, []] : [[]]
         for (const minutes of Words.REMINDERS) values.push([minutes])
         const own = seen?.reminders
         if (own !== undefined && !values.some(each => JSON.stringify(each) === JSON.stringify(own))) values.push(own)
@@ -118,7 +120,7 @@ FocusScope {
             start_date: Words.readDay(startDay.text, today), start_time: allDay ? null : Words.readTime(startTime.text),
             end_date: Words.readDay(endDay.text, today), end_time: allDay ? null : Words.readTime(endTime.text),
             repeat: every ? {every: every, until: until ? Words.readDay(until, today) : null} : null,
-            reminders: reminders
+            reminders: chosenReminders
         }
     }
     // Make typed days and times uniform, and move the end along with the start.
@@ -419,7 +421,7 @@ FocusScope {
                     objectName: "reminder"
                     Layout.preferredWidth: 290
                     options: editor.reminderOptions
-                    value: editor.reminders
+                    value: editor.chosenReminders
                     invalid: editor.problemField === "reminders"
                     Accessible.name: "Reminder"
                     onChosen: value => editor.reminders = value

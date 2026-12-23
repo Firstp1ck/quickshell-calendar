@@ -3,6 +3,7 @@ from html import escape, unescape
 from html.parser import HTMLParser
 import re
 from urllib.parse import quote
+import ical
 import model
 from transport import ProviderError, expected_answer, own_answer, read_pages
 
@@ -70,7 +71,7 @@ class Google:
     def create(self, calendar_id, create_id, wanted):
         body = {"id": create_id, **_body(wanted)}
         if wanted["repeat"]:
-            body["recurrence"] = [_rule(wanted)]
+            body["recurrence"] = [ical.rule(wanted)]
         with expected_answer():
             return _event(own_answer(self.transport.write("POST", _path(calendar_id), body, {"sendUpdates": "none"}), "id", create_id))
 
@@ -143,19 +144,6 @@ def _side(wanted, name):
         return {"date": wanted[name], "dateTime": None, "timeZone": None}
     wall = model.instant(wanted[name]).astimezone(model.zone_info(wanted["zone"]))
     return {"date": None, "dateTime": wall.isoformat(), "timeZone": wanted["zone"]}
-
-
-def _rule(wanted):
-    """The repeat rule. A timed event needs its limit as the last instant of the last day, an all-day one as a date."""
-    rule = {"day": "DAILY", "week": "WEEKLY", "month": "MONTHLY", "year": "YEARLY"}[wanted["repeat"]["every"]]
-    until = wanted["repeat"]["until"]
-    if until is None:
-        return f"RRULE:FREQ={rule}"
-    if wanted["all_day"]:
-        return f"RRULE:FREQ={rule};UNTIL={until.replace('-', '')}"
-    following = (model.date.fromisoformat(until) + model.DAY).isoformat()
-    last = model.instant(model.day_start(following, wanted["zone"])) - model.timedelta(seconds=1)
-    return f"RRULE:FREQ={rule};UNTIL={last:%Y%m%dT%H%M%SZ}"
 
 
 def _as_text(notes):

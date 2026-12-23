@@ -2,12 +2,12 @@
 
 <img src="quickshell/calendar/icon.svg" alt="Quickshell Calendar icon" width="72" />
 
-See and edit the appointments of several Google and Microsoft accounts in one
-window, also without a connection. Open it on its own, or add it to a Hyprland
+See and edit the appointments of several Google, Microsoft, Nextcloud and other CalDAV
+accounts in one window, also without a connection. Open it on its own, or add it to a Hyprland
 desktop, where the Waybar clock shows your next events when you hover over it.
 
-You sign in through GNOME Online Accounts, so the calendar never sees your
-password. The AppImage includes Quickshell, Qt, Python and the interface font.
+You sign in through GNOME Online Accounts, and the calendar never stores a password or
+token. The AppImage includes Quickshell, Qt, Python and the interface font.
 
 **[Quick start](#quick-start)** · [Use](#use) · [Desktop](#add-it-to-the-desktop) · [Limits](#what-it-cannot-do) · [Privacy](#privacy) · [User reference](TECHNICAL.md) · [Development](DEVELOPMENT.md)
 
@@ -60,8 +60,8 @@ first option.
 ![Welcome page with the button Add account](docs/images/welcome.png)
 
 1. Choose **Add account**. The window of GNOME Online Accounts opens.
-2. Choose **Google** or **Microsoft 365** there, sign in and leave **Calendar**
-   switched on.
+2. Choose **Google**, **Microsoft 365**, **Nextcloud** or, for any other CalDAV server,
+   **Calendar, Contacts and Files**. Sign in and leave **Calendar** switched on.
 3. Return to the calendar. The account appears within a few seconds. Repeat this
    for every account.
 4. Choose **Install**, then **Continue**.
@@ -315,16 +315,20 @@ The same samples are in the folders [waybar](waybar), [pypr](pypr) and [hypr](hy
 - The repeat rule of an existing series cannot be changed. You can change its time
   and texts, or delete it.
 - Microsoft events have one reminder at most.
-- Only Google and Microsoft 365 accounts from GNOME Online Accounts work. If your
-  organization does not allow that sign-in, its calendar cannot be added.
+- Microsoft Exchange accounts and calendar links (`.ics` addresses) cannot be added. If
+  your organization does not allow the sign-in of GNOME Online Accounts, its calendar
+  cannot be added either.
+- A CalDAV server needs `https` with a valid certificate.
 
 ## Privacy
 
-- The calendar talks only to Google Calendar (`www.googleapis.com`) and Microsoft
-  Graph (`graph.microsoft.com`), and only for the accounts you added. There is no
-  other server and no usage tracking.
-- Your sign-in stays in GNOME Online Accounts. The calendar asks for a short-lived
-  access token, keeps it in memory and never stores it.
+- The calendar talks only to Google Calendar (`www.googleapis.com`), Microsoft Graph
+  (`graph.microsoft.com`) and your own CalDAV servers, and only for the accounts you
+  added. There is no other server and no usage tracking.
+- Your sign-in stays in GNOME Online Accounts. For Google and Microsoft the calendar
+  asks for a short-lived access token. Nextcloud and other CalDAV servers have no such
+  token, so it asks for the password and sends it only to that server. Both are kept
+  in memory and never stored.
 - Your events are stored unencrypted in `~/.local/share/quickshell-calendar`, in a
   folder that only your user can open.
 - A reminder passes the title, time and place to `notify-send` as arguments. Other

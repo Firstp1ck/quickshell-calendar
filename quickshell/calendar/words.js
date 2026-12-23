@@ -160,7 +160,11 @@ function editText(edit) {
     return text.replace("Change", {create: "New event", update: "Change", delete: "Deletion"}[edit.operation])
 }
 
-const PROVIDERS = {google: "Google", ms_graph: "Microsoft"}
+const PROVIDERS = {google: "Google", ms_graph: "Microsoft", owncloud: "Nextcloud", webdav: "CalDAV"}
+
+function isCalDav(provider) {
+    return provider === "owncloud" || provider === "webdav"
+}
 
 function accountState(account, syncing, today) {
     if (account.state === "removed") return "removed from Online Accounts, " + count(account.edits.length, "change", "changes") + " left"

@@ -7,8 +7,9 @@ from datetime import datetime
 import sys
 import threading
 import time
+import caldav
 import google
-from goa import GoaError, SignInNeeded
+from goa import PASSWORD_PROVIDERS, GoaError, SignInNeeded
 from hostenv import CertificateError
 from locks import Busy, SendLock
 import microsoft
@@ -26,9 +27,9 @@ READ_TRIES = 3
 FAILED_SECONDS = 120
 # Another process can hold the send lock for as long as one edit takes.
 SEND_LOCK_SECONDS = 60
-# An account shows its worst problem. The first two stop every calendar of the account.
-PROBLEM_ORDER = ("sign_in_needed", "offline", "no_certificates", "no_access", "provider_error", "incomplete")
-WHOLE_ACCOUNT = PROBLEM_ORDER[:2]
+# An account shows its worst problem. The first three stop every calendar of the account.
+PROBLEM_ORDER = ("sign_in_needed", "offline", "insecure", "no_certificates", "no_access", "provider_error", "incomplete")
+WHOLE_ACCOUNT = PROBLEM_ORDER[:3]
 # Nothing to report: the account was switched off, the program is ending, or the account's GOA ID has another owner.
 DROPPED, REPLACED = "dropped", "replaced"
 
@@ -43,7 +44,7 @@ def background_months(day):
 
 
 class Access:
-    """One token for one account and pass, kept in memory only. After a failure GOA is not asked again."""
+    """One token or login for one account and pass, kept in memory only. After a failure GOA is not asked again."""
 
     def __init__(self, goa, account):
         self.goa = goa
@@ -54,7 +55,7 @@ class Access:
     def token(self):
         with self.lock:
             if self.current is None:
-                self._ask(self.goa.token)
+                self._ask(self.goa.login if self.account["provider"] in PASSWORD_PROVIDERS else self.goa.token)
             return self.current
 
     def renew(self, refused):
@@ -90,7 +91,7 @@ class Access:
 
 
 class Sync:
-    """`addresses` has the API address of each provider. `ended` is called after every read of a calendar."""
+    """`addresses` has the API address of each provider that has one for all accounts. `ended` is called after every read of a calendar."""
 
     def __init__(self, folder, goa, addresses, stop=None, ended=lambda: None):
         self.folder = folder
@@ -221,6 +222,8 @@ class Sync:
         with self.lock:
             slots = self.slots[account["id"]]
         access = Access(self.goa, account)
+        if account["provider"] in PASSWORD_PROVIDERS:
+            return caldav.CalDav(caldav.Transport(access, slots, self.stop))
         return PROVIDERS[account["provider"]](Transport(self.addresses[account["provider"]], access, slots, self.stop))
 
     def _account(self, account):
