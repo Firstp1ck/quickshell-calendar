@@ -4,7 +4,7 @@
   "reply": {
     "reply": 7,
     "ok": true,
-    "settings": {"default_calendar": null, "first_weekday": "monday", "background_sync": true},
+    "settings": {"default_calendar": null, "first_weekday": "monday", "background_sync": true, "reminders": true},
     "revision": "e3b0c44298fc1c14",
     "problem": null
   }

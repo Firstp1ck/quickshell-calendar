@@ -1,0 +1,13 @@
+# Managed by Quickshell Calendar
+[Unit]
+Description=Reminders of Quickshell Calendar
+StartLimitIntervalSec=5min
+StartLimitBurst=5
+
+[Service]
+ExecStart="%h/.local/bin/quickshell-calendar" --reminders
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,26 @@
+#custom-calendar {
+  color: #96d8ff;
+  background: rgba(21, 18, 27, 0.8);
+  font-family: "JetBrainsMono Nerd Font";
+  font-weight: bold;
+  font-size: 15px;
+  padding: 6px 10px;
+  margin: 4px 0 0;
+  border: 0.75px solid #96d8ff;
+  border-radius: 10px;
+}
+
+#custom-calendar:hover {
+  background-color: rgba(18, 38, 70, 0.5);
+  border-color: #cdd6f4;
+}
+
+tooltip {
+  background: #11111b;
+  border: 1px solid #96d8ff;
+  border-radius: 10px;
+}
+
+tooltip label {
+  color: #cdd6f4;
+}

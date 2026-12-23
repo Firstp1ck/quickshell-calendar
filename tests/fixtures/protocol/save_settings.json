@@ -3,15 +3,15 @@
   "request": {
     "id": 8,
     "request": "save_settings",
-    "settings": {"default_calendar": "525e399e8929790800261b08", "first_weekday": "sunday", "background_sync": false},
+    "settings": {"default_calendar": "525e399e8929790800261b08", "first_weekday": "sunday", "background_sync": false, "reminders": true},
     "revision": "e3b0c44298fc1c14"
   },
   "pushes": [{"event": "changed", "what": ["settings", "calendars"]}],
   "reply": {
     "reply": 8,
     "ok": true,
-    "settings": {"default_calendar": "525e399e8929790800261b08", "first_weekday": "sunday", "background_sync": false},
-    "revision": "7cf8890a3a54c38d",
+    "settings": {"default_calendar": "525e399e8929790800261b08", "first_weekday": "sunday", "background_sync": false, "reminders": true},
+    "revision": "27352eb9eaf45bd7",
     "problem": null
   }
 }
