@@ -4,7 +4,7 @@ from html.parser import HTMLParser
 import re
 from urllib.parse import quote
 import model
-from transport import ProviderError, expected_answer, read_pages
+from transport import ProviderError, expected_answer, own_answer, read_pages
 
 ADDRESS = "https://www.googleapis.com/calendar/v3"
 WRITER_ROLES = ("owner", "writer")
@@ -70,7 +70,7 @@ class Google:
         if wanted["repeat"]:
             body["recurrence"] = [_rule(wanted)]
         with expected_answer():
-            return _event(self.transport.write("POST", _path(calendar_id), body, {"sendUpdates": "none"}))
+            return _event(own_answer(self.transport.write("POST", _path(calendar_id), body, {"sendUpdates": "none"}), "id", create_id))
 
     def update(self, calendar_id, event_id, version, wanted, guests, _series):
         """Change the `wanted` fields of exactly this version. Guests are told, unless it is only the reminder."""
@@ -80,8 +80,8 @@ class Google:
                 body["reminders"]["overrides"] += self._mail_reminders(calendar_id, event_id)
         notify = guests and set(wanted) != {"reminders"}
         with expected_answer():
-            return _event(self.transport.write("PATCH", _event_path(calendar_id, event_id), body, _notice(notify),
-                                               {"If-Match": version}))
+            answer = self.transport.write("PATCH", _event_path(calendar_id, event_id), body, _notice(notify), {"If-Match": version})
+            return _event(own_answer(answer, "id", event_id))
 
     def delete(self, calendar_id, event_id, version, guests):
         self.transport.write("DELETE", _event_path(calendar_id, event_id), None, _notice(guests), {"If-Match": version})

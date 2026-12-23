@@ -276,6 +276,29 @@ class OneChangeTest(SendCase):
 class ProblemTest(SendCase):
     def setUp(self):
         super().setUp()
+    def test_an_answer_with_another_status_or_event_settles_nothing(self):
+        # None of these did what was asked, although the status says success.
+        for status in (202, 206):
+            for provider, method, check in self.each_edit():
+                self.fake.fault(method=method, status=status)
+                self.sync.send()
+                self.assertEqual((self.edits(), [each["status"] for each in self.fake.writes][0], len(self.fake.writes)), ([], status, 2))
+                check()
+        for provider in BOTH:
+            other_id = self.add(provider, "Other")
+            other = {**self.at_provider(provider, other_id), "transactionId": "other"}
+            self.sync.run()
+            for kind, method in (("create", "POST"), ("update", "PATCH")):
+                with self.subTest(provider=provider, kind=kind):
+                    check = self.prepare(provider, kind)
+                    self.take_writes()
+                    self.fake.fault(method=method, reply=other)
+                    self.sync.send()
+                    self.assertEqual((self.edits(), len(self.fake.writes)), ([], 1))
+                    check()
+                    title = "Brunch" if kind == "update" else f"Hike {self.number - 1}"
+                    self.assertEqual([len(self.dates(provider, each)) for each in ("Other", title)], [1, 1])
+
         self.sync.run()
 
     def test_offline(self):

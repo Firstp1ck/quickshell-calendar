@@ -292,6 +292,15 @@ class WriteTest(unittest.TestCase):
         with patch("transport.TIMEOUT_SECONDS", 0.3):
             self.assertEqual(self.failure(delay=1), ("provider_error", False))
 
+    def test_only_the_expected_success_settles_a_change(self):
+        for method, statuses in (("POST", (202, 204)), ("PATCH", (201, 202, 204)), ("DELETE", (200, 202))):
+            for status in statuses:
+                with self.subTest(method=method, status=status):
+                    self.fake.fault(method=method, status=status)
+                    with self.assertRaises(ProviderError) as caught:
+                        self.transport.write(method, "/calendars/home/events/abcde", {})
+                    self.assertEqual((caught.exception.code, not_applied(caught.exception)), ("provider_error", False))
+
     def test_no_connection(self):
         self.transport.address = "http://127.0.0.1:1"
         with self.assertRaises(ProviderError) as caught:

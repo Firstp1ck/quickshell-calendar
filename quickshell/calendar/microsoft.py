@@ -2,7 +2,7 @@
 from datetime import datetime
 from urllib.parse import quote
 import model
-from transport import ProviderError, expected_answer, read_pages
+from transport import ProviderError, expected_answer, own_answer, read_pages
 
 ADDRESS = "https://graph.microsoft.com/v1.0"
 FIELDS = ("id", "subject", "body", "location", "start", "end", "isAllDay", "originalStartTimeZone", "seriesMasterId",
@@ -68,7 +68,8 @@ class Microsoft:
         if wanted["repeat"]:
             body["recurrence"] = _recurrence(wanted)
         with expected_answer():
-            return _event(self.transport.write("POST", f"{_path(calendar_id)}/events", body, headers=HEADERS))
+            answer = self.transport.write("POST", f"{_path(calendar_id)}/events", body, headers=HEADERS)
+            return _event(own_answer(answer, "transactionId", create_id))
 
     def update(self, calendar_id, event_id, version, wanted, _guests, series):
         """Change the `wanted` fields of exactly this version. Graph itself decides whether guests are told."""
@@ -77,8 +78,9 @@ class Microsoft:
             # In UTC, the later dates of the series would no longer follow the clock changes.
             raise ProviderError("refused")
         with expected_answer():
-            return _event(self.transport.write("PATCH", _event_path(calendar_id, event_id), _body(wanted),
-                                               headers={**HEADERS, "If-Match": version}))
+            answer = self.transport.write("PATCH", _event_path(calendar_id, event_id), _body(wanted),
+                                          headers={**HEADERS, "If-Match": version})
+            return _event(own_answer(answer, "id", event_id))
 
     def delete(self, calendar_id, event_id, _version, _guests):
         self.transport.write("DELETE", _event_path(calendar_id, event_id))

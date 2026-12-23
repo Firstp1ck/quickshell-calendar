@@ -22,6 +22,8 @@ AT_ONCE = 3
 MAX_PAGES = 20
 # A provider that asks for a longer pause is left alone until the next sync.
 MAX_PAUSE_SECONDS = 30
+# Any other status says nothing certain about a change, also when it means success.
+DONE = {"POST": (200, 201), "PATCH": (200,), "DELETE": (204,)}
 RATE_LIMITS = {"rateLimitExceeded", "userRateLimitExceeded"}
 
 
@@ -83,7 +85,7 @@ class Transport:
         url = self.address + path + ("?" + urlencode(query) if query else "")
         status, _, answer = self._ask(url, {"Content-Type": "application/json", **(headers or {})}, method,
                                       None if body is None else json.dumps(body).encode())
-        if 200 <= status < 300:
+        if status in DONE[method]:
             return _json(answer) if answer else None
         if _is_limited(status, answer) or status == 408 or not 400 <= status < 500:
             raise ProviderError("provider_error", status)
@@ -222,6 +224,13 @@ def _json(body):
     except (ValueError, RecursionError):
         answer = None
     if not isinstance(answer, dict):
+        raise ProviderError("provider_error", 200)
+    return answer
+
+
+def own_answer(answer, name, value):
+    """The answer to a change, unless it is about another event."""
+    if answer[name] != value:
         raise ProviderError("provider_error", 200)
     return answer
 
