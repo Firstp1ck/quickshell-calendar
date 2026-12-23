@@ -24,10 +24,16 @@ class ConfigTest(unittest.TestCase):
         settings, revision, problem = config.load()
         self.assertEqual((settings, problem), (config.Settings(), None))
         self.assertFalse(self.path.exists())
-        wanted = config.Settings('quote " and \\ slash', "sunday", False)
+        wanted = config.Settings('quote " and \\ slash', "sunday", False, False)
         saved = config.save(wanted, revision)
         self.assertEqual(config.load(), (wanted, saved, None))
         self.assertEqual([each.name for each in self.path.parent.iterdir() if "lock" not in each.name], ["config.toml"])
+
+    def test_a_file_without_the_reminder_setting_stays_valid(self):
+        self.path.parent.mkdir()
+        self.path.write_text('schema_version = 1\nfirst_weekday = "sunday"\nbackground_sync = false\n')
+        settings, _, problem = config.load()
+        self.assertEqual((settings, problem), (config.Settings(None, "sunday", False, True), None))
 
     def test_lock_file_is_private_and_bounded(self):
         revision = config.load()[1]
@@ -60,7 +66,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_wrong_values_are_refused(self):
         good = config.Settings().as_dict()
-        for change in ({"first_weekday": "friday"}, {"background_sync": "yes"}, {"default_calendar": 3}, {"extra": 1}):
+        for change in ({"first_weekday": "friday"}, {"background_sync": "yes"}, {"reminders": 0}, {"default_calendar": 3}, {"extra": 1}):
             with self.subTest(change=change), self.assertRaises(config.ConfigError):
                 config.from_dict({**good, **change})
 

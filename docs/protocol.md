@@ -110,7 +110,7 @@ No fields. Reply: `version`, `zone` (the local zone name, for display), and the 
 
 No fields. Reply:
 
-- `settings`: `default_calendar` (text or null), `first_weekday` (`"monday"` or `"sunday"`), `background_sync` (true or false).
+- `settings`: `default_calendar` (text or null), `first_weekday` (`"monday"` or `"sunday"`), `background_sync` and `reminders` (true or false).
 - `revision`: opaque text for `save_settings`.
 - `problem`: null, or `{"code": "settings_broken", "message"}` when the file cannot be used. `settings` then holds the defaults, and saving replaces the file.
 

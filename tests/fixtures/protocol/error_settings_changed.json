@@ -3,7 +3,7 @@
   "request": {
     "id": 9,
     "request": "save_settings",
-    "settings": {"default_calendar": null, "first_weekday": "monday", "background_sync": true},
+    "settings": {"default_calendar": null, "first_weekday": "monday", "background_sync": true, "reminders": true},
     "revision": "e3b0c44298fc1c14"
   },
   "reply": {
