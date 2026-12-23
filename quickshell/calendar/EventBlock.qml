@@ -1,0 +1,81 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import "words.js" as Words
+
+// One event in a view: a bar in the account color, a faint tint, and a symbol while an edit is open.
+AbstractButton {
+    id: block
+    readonly property Theme theme: Theme {}
+    property var event
+    property bool first: true // the event begins in this block
+    property bool last: true // the event ends in this block
+    property bool tall: false // the title may wrap and the time gets its own line
+    readonly property bool deleting: event.edit?.operation === "delete"
+    readonly property bool roomy: width >= theme.narrow
+    readonly property string time: event.all_day || !first ? "" : event.start_time
+    readonly property int lines: tall ? Math.max(1, Math.floor((height - 4) / (theme.small + 4))) : 1
+    padding: 0
+    hoverEnabled: true
+    text: Words.title(event)
+    Accessible.name: Words.spoken(event)
+    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click() }
+    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click() }
+
+    background: Rectangle {
+        // An opaque base keeps grid lines out of the text.
+        color: block.theme.surface
+        radius: block.theme.bar
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            topLeftRadius: block.first ? radius : 0
+            bottomLeftRadius: topLeftRadius
+            topRightRadius: block.last ? radius : 0
+            bottomRightRadius: topRightRadius
+            color: block.theme.tint(block.event.color)
+            border.color: block.activeFocus ? block.theme.primary : block.hovered ? block.theme.line : "transparent"
+        }
+        Rectangle {
+            width: block.theme.bar
+            height: parent.height
+            color: block.event.color
+        }
+    }
+    contentItem: Item {
+        LabelText {
+            id: mark
+            visible: !!block.event.edit
+            x: block.theme.bar + 4
+            y: 2
+            height: block.theme.small + 3
+            text: Words.EDITS[block.event.edit?.state]?.symbol ?? ""
+            font.pixelSize: block.theme.small
+            color: block.event.edit?.state === "failed" ? block.theme.error
+                : block.event.edit?.state === "conflict" ? block.theme.warning : block.theme.ink
+        }
+        LabelText {
+            id: label
+            readonly property bool twoLines: block.tall && block.lines > 1 && block.roomy
+            x: mark.visible ? mark.x + mark.width + 4 : block.theme.bar + (block.roomy ? 4 : 2)
+            y: block.tall ? 2 : 0
+            width: Math.max(0, parent.width - x - 2)
+            height: block.tall ? Math.min(implicitHeight, parent.height - 4) : parent.height
+            visible: width >= block.theme.inset
+            text: block.time && block.roomy && !twoLines ? block.time + " " + block.text : block.text
+            font.pixelSize: block.theme.tiny
+            font.strikeout: block.deleting
+            color: block.deleting ? block.theme.muted : block.theme.ink
+            wrapMode: block.tall && block.lines > 1 ? Text.Wrap : Text.NoWrap
+            maximumLineCount: block.roomy ? Math.max(1, block.lines - (twoLines ? 1 : 0)) : Math.min(3, block.lines)
+        }
+        LabelText {
+            visible: label.twoLines
+            x: label.x
+            y: label.y + label.height
+            width: label.width
+            text: block.time ? block.time + (block.width < block.theme.wide ? "" : " – " + block.event.end_time) : "until " + block.event.end_time
+            font.pixelSize: block.theme.tiny
+            color: block.theme.muted
+        }
+    }
+}

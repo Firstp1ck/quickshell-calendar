@@ -1,0 +1,99 @@
+import QtQuick
+import QtTest
+import "../quickshell/calendar"
+
+Item {
+    width: 648
+    height: 400
+    EventView { id: view; anchors.fill: parent; calendarName: "Home"; accountLabel: "anna@example.com" }
+
+    TestCase {
+        id: checks
+        name: "EventView"
+        when: windowShown
+        property var fixture: null
+        SignalSpy { id: edits; target: view; signalName: "editRequested" }
+        SignalSpy { id: deletes; target: view; signalName: "deleteRequested" }
+        SignalSpy { id: links; target: view; signalName: "linkRequested" }
+
+        function initTestCase() {
+            const request = new XMLHttpRequest()
+            request.open("GET", Qt.resolvedUrl("fixtures/protocol/range.json"), false)
+            request.send()
+            verify(request.responseText, "Set QML_XHR_ALLOW_FILE_READ=1")
+            fixture = JSON.parse(request.responseText).reply.events
+        }
+        function init() { for (const spy of [edits, deletes, links]) spy.clear() }
+        function open(title, changes) {
+            view.event = Object.assign({}, fixture.find(event => event.title === title), changes)
+            wait(20)
+        }
+        function part(name) { return findChild(view, name) }
+        // The words of a remark, or null while it is hidden.
+        function remark(name) { return part(name).visible ? part(name).text : null }
+
+        function test_details_are_plain_text() {
+            open("Dinner with Lea")
+            compare(part("title").text, "Dinner with Lea")
+            compare(part("fact-notes").text, "Bring the <b>photos</b>")
+            compare(part("fact-notes").textFormat, Text.PlainText)
+            compare(part("fact-guests").text, "2 people invited")
+            compare(part("fact-calendar").text, "Home  /  anna@example.com")
+            verify(part("time").text.endsWith("19:00 – 22:00"))
+            verify(!part("fact-where").visible)
+        }
+        function test_buttons_ask_the_owner() {
+            open("Dinner with Lea")
+            mouseClick(part("edit-button"))
+            mouseClick(part("delete"))
+            mouseClick(part("browser"))
+            compare([edits.count, deletes.count, links.count], [1, 1, 1])
+            compare(edits.signalArguments[0][0].key, view.event.key)
+        }
+        function test_view_only_shows_the_reason() {
+            open("Interview")
+            compare(remark("viewOnly"), "Someone else organises this event.")
+            compare(part("fact-from").text, "Jonas Keller")
+            verify(!part("edit-button").visible && !part("delete").visible)
+            verify(part("browser").visible)
+        }
+        function test_view_only_notes() {
+            open("Team meeting")
+            verify(remark("notesViewOnly").includes("online meeting"))
+            compare(remark("viewOnly"), null)
+            verify(part("edit-button").visible)
+        }
+        function test_open_edits_data() {
+            return [
+                {tag: "waiting", title: "Dentist", text: "Change waiting to be sent", editable: true},
+                {tag: "new", title: "Pottery course", text: "New event waiting to be sent", editable: true},
+                {tag: "failed", title: "Budget 2027", text: "Change not sent. The provider refused this change.", editable: true},
+                {tag: "conflict", title: "Workshop with Bern", text: "Also changed elsewhere", editable: false},
+                {tag: "gone", title: "Safety training, part 1", text: "Deleted elsewhere", editable: false},
+                {tag: "deleting", title: "Return library books", text: "Deletion waiting to be sent", editable: false},
+                {tag: "confirmed", title: "Birthday Tim", text: null, editable: true}
+            ]
+        }
+        function test_open_edits(data) {
+            open(data.title)
+            compare(remark("edit"), data.text)
+            compare(part("edit-button").visible, data.editable)
+            compare(part("delete").visible, data.editable)
+        }
+        function test_no_link_no_button() {
+            open("Pottery course")
+            verify(!part("browser").visible)
+            verify(part("fact-repeats").text.startsWith("Every week until "))
+        }
+        function test_long_notes_scroll_above_the_buttons() {
+            open("Dinner with Lea", {notes: Array.from({length: 60}, (_, line) => "Line " + line).join("\n")})
+            const body = part("body")
+            tryVerify(() => body.contentHeight > body.height)
+            verify(body.y + body.height <= part("browser").mapToItem(view, 0, 0).y)
+            view.scroll(1)
+            verify(body.contentY > 0)
+            view.scroll(1000)
+            compare(body.contentY, body.contentHeight - body.height)
+        }
+    }
+}
