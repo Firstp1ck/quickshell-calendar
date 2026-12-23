@@ -319,6 +319,13 @@ Item {
             read({complete: true, loading: false, read_at: null})
             compare([app.page, app.notices.length], ["calendar", 0])
         }
+        function test_delete_of_an_event_that_is_not_found() {
+            open("Pick up parcel")
+            click("delete")
+            click("answer-delete-date")
+            answer("delete_event", {ok: false, code: "not_found", message: "This event no longer exists."})
+            compare(app.notices[0].text, "This event was deleted or moved to a date far away.")
+        }
         function test_delete_is_confirmed() {
             open("Pick up parcel")
             click("delete")

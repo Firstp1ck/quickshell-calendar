@@ -287,7 +287,7 @@ Rectangle {
             opened = null
             if (page === "event") {
                 page = origin
-                if (!wasNew) report("The event was removed.")
+                if (!wasNew) report(Words.NOT_FOUND)
             }
             return true
         })
@@ -479,6 +479,8 @@ Rectangle {
     function deleteEvent(event, whole) {
         send("delete_event", {operation_id: editor.newId(), key: event.key, scope: whole ? "series" : "event", seen: event}, reply => {
             if (reply.ok && page === "event") page = "calendar"
+            if (reply.code === "not_found") report(Words.NOT_FOUND)
+            return reply.code === "not_found"
         })
     }
     function sendEdit(event) {

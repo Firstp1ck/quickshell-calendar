@@ -19,6 +19,7 @@ FocusScope {
     property string calendar
     property string operationId
     property bool saving: false
+    property bool replaces: false // the opened event was not found, so saving makes a new one
     property bool asking: false // whether to throw the draft away
     property string problem
     property string problemField
@@ -73,6 +74,7 @@ FocusScope {
         calendar = values.calendar ?? ""
         operationId = newId()
         saving = false
+        replaces = false
         asking = false
         fail("", "")
         show(values)
@@ -178,12 +180,15 @@ FocusScope {
         const inputs = {start_date: startDay, start_time: startTime, end_date: endDay, end_time: endTime, location: locationField, notes: notesField}
         const field = inputs[reply.field] ?? titleField
         field.forceActiveFocus()
-        if (reply.code !== "not_found" || !seen || wholeSeries || !calendars.length) return
-        // The event is gone, but the draft can become a new one. Which other calendar takes it is the user's choice.
+        if (reply.code !== "not_found" || !seen || wholeSeries) return
+        fail(Words.NOT_FOUND, "")
+        if (!calendars.length) return
+        // The draft can become a new event. Which other calendar takes it is the user's choice.
         calendar = place ? seen.calendar : ""
         seen = null
+        replaces = true
         operationId = newId()
-        fail("This event was deleted elsewhere. Saving creates it again.", "")
+        fail(Words.NOT_FOUND + " Saving makes a new event.", "")
     }
     // The event changed while it was open. What the user did not touch takes the new values.
     function rebase(event) {
@@ -538,7 +543,7 @@ FocusScope {
                 enabled: editor.ready && !editor.saving && (!editor.seen || editor.dirty)
                 outlined: true
                 selected: true
-                text: editor.saving ? "Saving…" : "Save"
+                text: editor.saving ? "Saving…" : editor.replaces ? "Save as new event" : "Save"
                 hint: "Save (Ctrl+S)"
                 onClicked: editor.save()
             }
