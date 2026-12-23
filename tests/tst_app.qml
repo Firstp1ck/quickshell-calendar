@@ -38,6 +38,7 @@ Item {
             app.active = false
             app.disconnected()
             app.firstRun = false
+            app.accountSeen = false
             app.show("month")
             app.tick()
             app.pick("2026-03-10")
@@ -178,7 +179,9 @@ Item {
             app.receive({event: "changed", what: ["accounts"]})
             app.receive({reply: asked("accounts")[0].id, ok: false, code: "busy", message: "Try again in a moment."})
             compare(notices(), [])
+            app.shown = true
             tryVerify(() => asked("accounts").length === 2, 5000)
+            app.shown = Qt.binding(() => app.active)
             answer("accounts")
         }
         function test_days_to_read_again_keep_their_events() {

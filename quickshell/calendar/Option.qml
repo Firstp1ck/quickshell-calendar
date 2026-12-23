@@ -24,13 +24,13 @@ CheckBox {
             visible: option.checked
             text: "\uf00c"
             font.pixelSize: option.theme.small
-            color: option.theme.primary
+            color: option.enabled ? option.theme.primary : option.theme.disabled
         }
     }
     contentItem: LabelText {
         leftPadding: option.indicator.width + option.spacing
         text: option.text
         font: option.font
-        color: option.hovered ? option.theme.primary : option.theme.ink
+        color: !option.enabled ? option.theme.disabled : option.hovered ? option.theme.primary : option.theme.ink
     }
 }

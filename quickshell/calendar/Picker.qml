@@ -30,6 +30,7 @@ ComboBox {
         rightPadding: 30
         text: picker.displayText
         font: picker.font
+        color: picker.enabled ? picker.theme.ink : picker.theme.disabled
     }
     indicator: LabelText {
         x: picker.width - width - 12

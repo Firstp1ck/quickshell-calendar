@@ -37,6 +37,8 @@ Rectangle {
     property bool waitingForRange: false
     property bool accountsAgain: false
     property bool accountsAsked: false
+    property bool accountsBusy: false // another process was reading them, so they are asked for again
+    property bool accountSeen: false // since the window started
     property string message: ""
     property string messageFrom: "" // the request that failed
 
@@ -74,7 +76,7 @@ Rectangle {
     readonly property var signIn: (accounts ?? []).filter(each =>
         each.state === "active" && (status ? status.sign_in.includes(each.account) : each.attention))
     readonly property bool asksSignIn: signIn.length > 0 && page !== "accounts" && !message && !helperStopped
-    readonly property bool allOff: !!accounts?.length && !events.length && !accounts.some(each => each.state === "active")
+    readonly property bool allOff: !!accounts && !events.length && !accounts.some(each => each.state === "active")
     readonly property var notices: {
         if (helperStopped) return [{text: "The calendar helper stopped and starts again in a moment", tone: theme.error}]
         if (message) return [{text: message, tone: theme.error}]
@@ -111,7 +113,7 @@ Rectangle {
         tick()
         syncIfNeeded(true)
     }
-    onShownChanged: if (shown && page === "accounts") checkAccounts()
+    onShownChanged: if (shown && page === "accounts") readAccountsPage()
     onFirstDayChanged: askRange()
     onDayCountChanged: askRange()
     onLoadingChanged: slow.passed = false
@@ -147,6 +149,7 @@ Rectangle {
         ready = false
         waitingForRange = false
         accountsAsked = false
+        accountsBusy = false
         cancelSeries()
         savings = []
         wishes = {}
@@ -308,7 +311,7 @@ Rectangle {
             syncIfNeeded(false)
             if (accountsAgain) askAccounts()
             // Another process, such as the background sync, is reading the accounts.
-            else if (reply.code === "busy") accountsRetry.restart()
+            else if (reply.code === "busy") accountsBusy = true
             return reply.code === "busy"
         })
     }
@@ -321,14 +324,20 @@ Rectangle {
             accounts = reply.accounts
         }
         settle(accounts, each => each.account, each => each.state !== "off")
-        if (accounts.length || page !== "calendar") return
+        if (accounts.length) accountSeen = true
+        if (accountSeen || page !== "calendar") return
         firstRun = true
         page = "accounts"
     }
     function checkAccounts() {
         if (ready && !accountsAsked) askAccounts()
     }
+    function readAccountsPage() {
+        checkAccounts()
+        if (ready) askSettings()
+    }
     function wish(id, on, name, fields) {
+        if (!ready) return
         wishes = Object.assign({}, wishes, {[id]: on})
         send(name, fields, reply => { if (!reply.ok) forget([id]) })
     }
@@ -519,7 +528,7 @@ Rectangle {
     }
     function focusPage() {
         if (page === "calendar" || page === "accounts") opened = null
-        if (page === "accounts") checkAccounts()
+        if (page === "accounts") readAccountsPage()
         if (page !== "event") cancelSeries()
         if (page === "editor") editor.focusTitle()
         else if (page === "accounts") accountsView.focusTop()
@@ -582,9 +591,12 @@ Rectangle {
         onTriggered: app.checkAccounts()
     }
     Timer {
-        id: accountsRetry
         interval: 3000
-        onTriggered: if (app.ready) app.askAccounts()
+        running: app.accountsBusy && app.shown
+        onTriggered: {
+            app.accountsBusy = false
+            app.checkAccounts()
+        }
     }
     Timer {
         id: syncRetry
@@ -768,6 +780,7 @@ Rectangle {
                 anchors.fill: parent
                 visible: app.page === "accounts"
                 firstRun: app.firstRun
+                ready: app.ready
                 accounts: app.accounts ?? []
                 calendars: app.calendars
                 wishes: app.wishes
@@ -817,7 +830,8 @@ Rectangle {
                 LabelText {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
-                    text: "No account is switched on"
+                    objectName: "allOffTitle"
+                    text: app.accounts?.length ? "No account is switched on" : "No account"
                     font.pixelSize: app.theme.heading
                     font.bold: true
                     color: app.theme.primary
@@ -825,7 +839,7 @@ Rectangle {
                 LabelText {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
-                    text: "Switch on an account to see its events here."
+                    text: (app.accounts?.length ? "Switch on" : "Add") + " an account to see its events here."
                     wrapMode: Text.Wrap
                 }
                 ActionButton {

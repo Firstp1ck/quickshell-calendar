@@ -81,6 +81,8 @@ SCENES = {
                         " click('background-sync'); reply('error_settings_changed', {}, 'save_settings'); reply('settings', {installed: true})",
     "accounts-not-installed": "synced(); accounts(two()); app.openAccounts(); app.installed = false; wait(30); findChild(app, 'accountsPage').scroll(100)",
     "accounts-off": "synced(); range([]); accounts(two('off'))",
+    "accounts-none": "synced(); range([]); app.accountSeen = true; accounts([])",
+    "settings-loading": "app.openAccounts(); wait(30); app.disconnected(); app.connected(); findChild(app, 'accountsPage').scroll(100)",
     "sign-in": "synced(); status({offline: false, waiting: 0, held: 0, failed: 0, conflicts: 0})",
 }
 
@@ -123,6 +125,7 @@ Item {
             app.cursor = "2026-03-10"
             app.report("")
             app.firstRun = false
+            app.accountSeen = false
             app.cameFrom = ""
             app.connected()
             status({})

@@ -42,6 +42,7 @@ Item {
             app.disconnected()
             app.shown = true
             app.firstRun = false
+            app.accountSeen = false
             app.show("month")
             wait(5)
             dismissed.clear()
@@ -117,6 +118,19 @@ Item {
             keyClick(Qt.Key_Escape)
             compare([app.page, dismissed.count], ["accounts", 1])
         }
+        function test_removing_the_last_account_is_no_first_run() {
+            start(many(1))
+            app.askAccounts()
+            answer("accounts", {accounts: []})
+            app.askRange()
+            answer("range", {events: []})
+            wait(20)
+            compare(app.page, "calendar")
+            verify(shown("allOff"))
+            compare(part("allOffTitle").text, "No account")
+            press("accounts")
+            verify(!shown("welcome") && shown("settingsList") && shown("back"))
+        }
         function test_known_accounts_skip_the_first_run() {
             start(many(1))
             compare(app.page, "calendar")
@@ -153,6 +167,18 @@ Item {
             app.show("month")
             wait(3500)
             compare(count(), first + 2)
+        }
+        function test_busy_accounts_wait_while_the_window_is_hidden() {
+            settings()
+            app.askAccounts()
+            answer("accounts", {ok: false, code: "busy", message: "Busy."})
+            const count = asked("accounts").length
+            app.shown = false
+            wait(3500)
+            compare(asked("accounts").length, count)
+            app.show("month")
+            app.shown = true
+            tryVerify(() => asked("accounts").length === count + 1, 5000)
         }
         function test_same_answer_keeps_the_focus() {
             settings()
@@ -297,6 +323,31 @@ Item {
             answer("save_settings")
             compare(part("default-calendar").displayText, "Home  /  anna@example.com")
             compare(asked("save_settings").length, 3)
+        }
+        function test_settings_wait_for_the_helper() {
+            settings()
+            app.disconnected()
+            app.connected()
+            const button = part("background-sync")
+            for (const each of ["background-sync", "reminders", "first-weekday", "default-calendar"]) verify(!part(each).enabled, each)
+            mouseClick(button)
+            answer("hello")
+            verify(button.enabled)
+            press("reminders")
+            compare(asked("save_settings").map(each => [each.settings.background_sync, each.settings.reminders]), [[true, false]])
+        }
+        function test_switch_without_the_helper_changes_nothing() {
+            settings()
+            app.disconnected()
+            press("switch-" + known[0].account)
+            compare(app.wishes, {})
+        }
+        function test_opening_the_page_reads_the_settings() {
+            start(known)
+            app.openAccounts()
+            wait(20)
+            answer("settings", {settings: Object.assign({}, fixtures.settings.reply.settings, {first_weekday: "sunday"}), revision: "hand"})
+            compare(part("first-weekday").value, "sunday")
         }
         function test_setting_that_was_not_saved() {
             settings()

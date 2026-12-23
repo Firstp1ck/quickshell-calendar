@@ -9,6 +9,7 @@ FocusScope {
     id: view
     readonly property Theme theme: Theme {}
     property bool firstRun: false
+    property bool ready: true // the settings are known and can be saved
     property var accounts: []
     property var calendars: []
     property var wishes: ({}) // account or calendar: how the user just switched it
@@ -376,6 +377,7 @@ FocusScope {
             }
             ColumnLayout {
                 objectName: "settingsList"
+                enabled: view.ready
                 visible: !view.firstRun
                 Layout.fillWidth: true
                 spacing: view.theme.unit
