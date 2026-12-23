@@ -616,12 +616,17 @@ class Store:
     @staticmethod
     def _over_series(entry, event):
         base, wanted = entry["base"], entry["wanted"] or {}
-        event = {**event, **{name: wanted[name] for name in (*model.TEXTS, "reminders") if name in wanted}, "entry": entry}
+        event = {**event, "entry": entry, **{name: wanted[name] for name in (*model.TEXTS, "reminders")
+                                             if name in wanted and event[name] == base[name]}}
         if "starts" in wanted and not event["all_day"] and model.is_zone(wanted["zone"]):
-            wall = [model.datetime.fromisoformat(model.local_minute(moment, wanted["zone"]))
-                    for moment in (base["starts"], wanted["starts"], base["ends"], wanted["ends"])]
-            minutes = [int((new - old).total_seconds() // 60) for old, new in (wall[:2], wall[2:])]
+            walls = lambda times: [model.datetime.fromisoformat(model.local_minute(times[name], wanted["zone"]))
+                                   for name in ("starts", "ends")]
+            old, new, own = walls(base), walls(wanted), walls(event)
+            if own[0].time() != old[0].time() or own[1] - own[0] != old[1] - old[0]:
+                return event
+            minutes = [int((after - before).total_seconds() // 60) for before, after in zip(old, new)]
             try:
+        """One date with a change of its series drawn over it. What the date has of its own stays until it is read again."""
                 event["starts"], event["ends"] = model.shift_series(event["starts"], event["ends"],
                                                                     wanted["zone"], *minutes)
             except model.Invalid:

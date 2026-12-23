@@ -240,6 +240,29 @@ class SeriesTest(SendCase):
         with self.store() as store:
             self.assertFalse(store.range("2026-03-01", "2026-04-01", ZONE)[1]["complete"])
 
+    def test_a_date_with_values_of_its_own_keeps_them_until_it_was_read_again(self):
+        for provider in BOTH:
+            with self.subTest(provider=provider):
+                self.clear(provider)
+                series_id = self.opened(provider)
+                dates, name = self.dates(provider), "summary" if provider == GOOGLE else "subject"
+                times = lambda day, clock: {side: {"dateTime": f"{day}T{clock}:00" + "+01:00" * (provider == GOOGLE), "timeZone": ZONE}
+                                            for side in ("start", "end")}
+                calendar = CALENDARS[provider][0]
+                self.fake.change_event(provider, calendar, dates["2026-03-11"]["provider_event_id"], {name: "Special"})
+                self.fake.change_event(provider, calendar, dates["2026-03-18"]["provider_event_id"], times("2026-03-19", "15:00"))
+                self.sync.run()
+                series = self.load_series(provider, series_id)
+                self.change(series["key"], series, title="Everyone", start_time="08:00", end_time="08:30")
+                expected = {"2026-03-04": "08:00", "2026-03-19": "15:00", "2026-03-25": "08:00", "2026-04-01": "08:00"}
+                for state in ("waiting", "sent"):
+                    if state == "sent":
+                        self.sync._send_all()
+                        self.assertEqual(self.edits(), [])
+                    self.assertEqual(self.starts(provider, "Special"), {"2026-03-11": "08:00"}, state)
+                    self.assertLessEqual(expected.items(), self.starts(provider, "Everyone").items(), state)
+                self.sync.send()
+
     def test_an_all_day_series_keeps_its_dates(self):
         for provider in BOTH:
             with self.subTest(provider=provider):
