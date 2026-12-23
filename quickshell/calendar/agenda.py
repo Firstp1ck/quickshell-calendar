@@ -19,8 +19,7 @@ TEXT_FORMAT = "%a %d %b %Y | %H:%M"
 # Bars line up only in a font where every character has the same width.
 FONT = "JetBrainsMono Nerd Font, monospace"
 DAYS_AHEAD = 31
-MAX_DAYS = 3
-MAX_EVENTS = 8
+MAX_EVENTS = 16
 LABEL_CELLS = 7
 BAR_CELLS = 38
 CHECK_SECONDS = 2
@@ -86,7 +85,7 @@ def heading(now):
 
 
 def next_days(events, now, zone):
-    """The first days with events that have not ended, as pairs of the day and its events."""
+    """The first days with events that have not ended, enough for MAX_EVENTS, as pairs of the day and its events."""
     moment = now.astimezone(model.timezone.utc)
 
     def ended(event):
@@ -102,7 +101,7 @@ def next_days(events, now, zone):
         inside = [event for event in left if model.overlaps(event, day.isoformat(), (day + model.DAY).isoformat(), zone)]
         if inside:
             days.append((day, inside))
-        if len(days) == MAX_DAYS:
+        if sum(len(each) for _, each in days) >= MAX_EVENTS:
             break
     return days
 
@@ -127,8 +126,7 @@ def tooltip(events, now, zone):
         bars = [bar(event, day, zone) for event in inside[:room]]
         room -= len(bars)
         labels = [label] + [""] * len(bars)
-        if bars:
-            blocks.append(f"\n{GAP}\n".join(escape(fit(name, LABEL_CELLS)) + each for name, each in zip(labels, bars)))
+        blocks.append(f"\n{GAP}\n".join(escape(fit(name, LABEL_CELLS)) + each for name, each in zip(labels, bars)))
     more = sum(len(inside) for _, inside in days) - (MAX_EVENTS - room)
     if more:
         blocks.append(" " * LABEL_CELLS + f"+{more} more")

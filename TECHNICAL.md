@@ -144,8 +144,8 @@ would replace unrelated settings.
 
 [waybar/config.jsonc](waybar/config.jsonc) replaces the `clock` module with
 `custom/calendar`. The text has the same form as `Wed 23 Dec 2026 | 14:05`, in the
-language of your system. The tooltip shows up to eight events on the next three days
-that have any, within 31 days. Each bar has the color of the account.
+language of your system. The tooltip shows the next 16 events
+within 31 days. Each bar has the color of the account.
 
 - A left click runs `pypr toggle calendar`. Without Pyprland, change `on-click` to
   `~/.local/bin/quickshell-calendar`, which opens a new window on every click.

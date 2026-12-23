@@ -152,7 +152,7 @@ Installing the calendar never changes these files.
 
 5. Restart Pyprland and Waybar, and reload Hyprland.
 
-Hover over the clock to see up to eight events of the next days. Click it to show or
+Hover over the clock to see your next events, up to 16. Click it to show or
 hide the calendar, and right-click it for the menu. The Timer entries in the menu
 are examples that you can remove. See [the user reference](TECHNICAL.md#desktop-integration)
 for details.

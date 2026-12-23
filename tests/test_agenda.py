@@ -44,7 +44,7 @@ class TimelineTest(AgendaCase):
                   event("b", "2026-03-10", "2026-03-11", "Holiday"),
                   event("c", "2026-03-13T08:00:00Z", "2026-03-13T09:00:00Z", "Dentist"),
                   event("d", "2026-03-24", "2026-03-25", "Trip"), event("e", "2026-03-25", "2026-03-26", "Fourth day"))
-        self.assertEqual(self.shown(), ["Today   Holiday", "        16:00 Tea", "FRI     09:00 Dentist", "TUE 24  Trip"])
+        self.assertEqual(self.shown(), ["Today   Holiday", "        16:00 Tea", "FRI     09:00 Dentist", "TUE 24  Trip", "WED 25  Fourth day"])
 
     def test_ended_events_are_left_out_and_running_ones_stay(self):
         self.seed(event("a", "2026-03-10T07:00:00Z", "2026-03-10T08:30:00Z", "Ended"),
@@ -64,13 +64,14 @@ class TimelineTest(AgendaCase):
                   event("b", "2026-03-09", "2026-03-12", "Fair"))
         self.assertEqual(self.shown(), ["Today   Fair", "        22:00 Night", "WED     Fair", "        Night"])
 
-    def test_eight_events_at_most(self):
-        for count, more in ((8, []), (11, ["       +3 more"])):
+    def test_sixteen_events_at_most(self):
+        # Seven events a day. Only the last day that is shown can have more.
+        for count, more in ((16, []), (19, ["       +3 more"]), (28, ["       +5 more"])):
             with self.subTest(count=count):
                 self.seed(*(event(f"e{n}", f"2026-03-{10 + n // 7}T{12 + n % 7}:00:00Z", f"2026-03-{10 + n // 7}T20:00:00Z") for n in range(count)))
                 shown = self.shown()
-                self.assertEqual(sum("Lunch" in each for each in shown), 8)
-                self.assertEqual(shown[8:], more)
+                self.assertEqual(sum("Lunch" in each for each in shown), 16)
+                self.assertEqual(shown[16:], more)
 
     def test_waiting_edits_show_and_hidden_things_do_not(self):
         self.seed(event("a", "2026-03-10T15:00:00Z", "2026-03-10T16:00:00Z", "Old"),
