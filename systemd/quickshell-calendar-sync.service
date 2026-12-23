@@ -1,0 +1,8 @@
+# Managed by Quickshell Calendar
+[Unit]
+Description=Sync Quickshell Calendar once
+
+[Service]
+Type=oneshot
+ExecStart="%h/.local/bin/quickshell-calendar" --sync
+TimeoutStartSec=10min
