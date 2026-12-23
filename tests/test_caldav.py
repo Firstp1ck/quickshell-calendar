@@ -156,6 +156,11 @@ class ReadTest(CalDavCase):
         self.assertEqual([(each["view_only"], each["guests"], each["organizer"]) for each in self.read()],
                          [(None, 1, None), ("other_organizer", 0, "Bob")])
 
+    def test_a_mistake_in_the_line_of_the_organizer(self):
+        self.fake.add("odd", ics(*LUNCH, 'ORGANIZER;CN=Bo "the boss" Ss:mailto:boss@example.com', 'ATTENDEE;CN="Tim:mailto:tim@example.com'))
+        event, = self.read()
+        self.assertEqual((event["view_only"], event["organizer"], event["guests"]), ("other_organizer", None, 1))
+
     def test_an_unknown_rule_is_only_shown(self):
         self.fake.add("x", ics("UID:1", "DTSTART:20260310T080000Z", "RRULE:FREQ=HOURLY"))
         found, = self.read()

@@ -201,10 +201,41 @@ class SeriesTest(IcalCase):
             self.assertEqual(found.master.value("RRULE"), f"FREQ=DAILY;UNTIL={after}")
             self.assertEqual(len(dates(reread(found))), 4)
 
-    def test_dates_that_a_move_would_change_are_not_editable(self):
-        self.assertFalse(entry(*WEEKLY, "RDATE;VALUE=PERIOD:20260304T080000Z/PT3H").known)
-        self.assertFalse(ical.Entry(ics(*WEEKLY, "END:VEVENT", "BEGIN:VEVENT", "UID:w", "RECURRENCE-ID;RANGE=THISANDFUTURE:20260309T080000Z",
-                                        "DTSTART:20260309T090000Z").encode()).known)
+    def test_forms_that_are_not_worked_out_show_only_the_first_date(self):
+        found = entry(*WEEKLY, "RDATE;VALUE=PERIOD:20260304T080000Z/PT3H")
+        self.assertEqual((found.known, len(dates(found))), (False, 1))
+        found = ical.Entry(ics(*WEEKLY, "END:VEVENT", "BEGIN:VEVENT", "UID:w", "RECURRENCE-ID;RANGE=THISANDFUTURE:20260309T080000Z",
+                               "DTSTART:20260309T090000Z").encode())
+        self.assertEqual((found.known, len(dates(found))), (False, 2))
+
+    def test_a_date_as_the_limit_moves_with_the_first_date(self):
+        for limit in ("20260303", "20260303;INTERVAL=1"):
+            found = entry("UID:1", "DTSTART:20260211T233000Z", "DTEND:20260211T234500Z", f"RRULE:FREQ=DAILY;UNTIL={limit}")
+            for hour, day in (("00:30", 12), ("23:30", 11)):
+                found.change_series({"all_day": False, "starts": f"2026-02-{day}T{hour}:00Z", "ends": f"2026-02-{day}T{hour[:3]}45:00Z", "zone": "UTC"})
+                self.assertEqual(len(list(found.dates(*(model.instant(f"2026-0{month}-01T00:00:00Z") for month in (2, 4))))), 21)
+            self.assertIn(f"UNTIL={limit}", found.master.value("RRULE"))
+
+    def test_a_limit_at_the_end_of_time(self):
+        for limit in ("99991231T235959Z", "99991231"):
+            found = entry("UID:1", f"DTSTART;TZID={ZONE}:20260302T080000", f"RRULE:FREQ=WEEKLY;UNTIL={limit}")
+            self.assertGreater(len(dates(found)), 3)
+            found.change_series({"all_day": False, "starts": "2026-03-02T20:00:00Z", "ends": "2026-03-02T21:00:00Z", "zone": ZONE})
+            self.assertEqual(found.master.value("RRULE"), f"FREQ=WEEKLY;UNTIL={limit}")
+
+    def test_a_zone_needs_yearly_rules(self):
+        zone = lambda *rules: (f"BEGIN:VTIMEZONE\r\nTZID:Own\r\nBEGIN:STANDARD\r\nDTSTART:16010101T000000\r\nTZOFFSETFROM:+0100\r\n"
+                               "TZOFFSETTO:+0100\r\n" + "".join(f"RRULE:{rule}\r\n" for rule in rules) + "END:STANDARD\r\nEND:VTIMEZONE\r\n")
+        event = "UID:1", "DTSTART;TZID=Own:20260302T080000", "RRULE:FREQ=DAILY;COUNT=5"
+        many = ",".join(map(str, range(24)))
+        for rules, good in (((), True), (("FREQ=YEARLY;UNTIL=17000101T000000Z",), True), (("FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU",), True), (("FREQ=DAILY",), False),
+                            ((f"FREQ=YEARLY;BYHOUR={many}",), False), (("FREQ=YEARLY",) * 41, False)):
+            with self.subTest(rules=rules):
+                read = lambda: len(dates(ical.Entry(ics(*event, zone=zone(*rules)).encode())))
+                if good:
+                    self.assertEqual(read(), 5)
+                else:
+                    self.assertRaises(ValueError, read)
 
     def test_too_many_dates_a_day_are_not_worked_out(self):
         every = lambda count: ",".join(map(str, range(count)))

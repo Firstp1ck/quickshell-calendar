@@ -234,7 +234,9 @@ class CalDav:
     def _event(self, url, version, entry, date):
         component, start = date.component, date.start
         organizer = component.line("ORGANIZER")
-        own = organizer is None or _address(organizer.value) in self._own_addresses
+        # Who organises an event with a mistake in that line is not known, so it is not ours to change.
+        unclear = component.broken("ORGANIZER")
+        own = not unclear and (organizer is None or _address(organizer.value) in self._own_addresses)
         guests = [each for each in component.all("ATTENDEE") if each.parameters.get("CUTYPE", "").upper() not in ROOMS
                   and not (organizer and _address(each.value) == _address(organizer.value))]
         if guests:
@@ -245,7 +247,7 @@ class CalDav:
             location=component.text("LOCATION"), notes=component.text("DESCRIPTION"),
             series_id=url if date.key and entry.repeats else None,
             view_only="other_organizer" if not own else None if not entry.master or entry.known else "unknown_rule",
-            guests=len(guests), organizer=None if own else organizer.parameters.get("CN") or _address(organizer.value),
+            guests=len(guests) + component.broken("ATTENDEE"), organizer=None if own or not organizer else organizer.parameters.get("CN") or _address(organizer.value),
             create_id=entry.uid or url, reminders=ical.reminders(component, start, date.end))
 
     def _query(self, calendar_id, condition):

@@ -1,5 +1,6 @@
 """iCalendar files (RFC 5545): reading, repeat rules, and changes that leave everything else as it was."""
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
+from itertools import chain
 import re
 import model
 
@@ -17,6 +18,7 @@ NEEDED = (*REPEATING, "RECURRENCE-ID", "DTSTART", "DTEND", "DURATION", "STATUS",
 SECOND, MINUTE, DAY = timedelta(seconds=1), timedelta(minutes=1), timedelta(days=1)
 # A small file with a rule for every second would fill the memory.
 TIMES_A_DAY = 24
+ZONE_RULES = 40
 PRODUCT = "-//Quickshell Calendar//EN"
 
 
@@ -57,6 +59,10 @@ class Component:
 
     def all(self, name):
         return [line for line in self.lines if line.name == name]
+
+    def broken(self, name):
+        """How many lines with this name have a mistake."""
+        return sum(not line.name and line.text.upper().startswith(name) for line in self.lines)
 
     def line(self, name):
         return next(iter(self.all(name)), None)
@@ -229,8 +235,9 @@ class OwnZone(tzinfo):
             more = [datetime.strptime(each[:15], "%Y%m%dT%H%M%S") for line in part.all("RDATE") for each in line.value.split(",")]
             rules = [Rule(line.value, start, timezone(_offset(part.value("TZOFFSETFROM")))) for line in part.all("RRULE")]
             self.changes.append((start, more, rules, _offset(part.value("TZOFFSETFROM")), _offset(part.value("TZOFFSETTO"))))
-        if not self.changes:
-            raise ValueError("an empty time zone")
+        rules = [rule for change in self.changes for rule in change[2]]
+        if not self.changes or len(rules) > ZONE_RULES or any(rule.every != "YEARLY" or len(rule.months) != 1 or len(rule.clocks) > 1 for rule in rules):
+            raise ValueError("not a time zone")
         self.years = {}
 
     def utcoffset(self, moment):
@@ -239,7 +246,7 @@ class OwnZone(tzinfo):
 
     def fromutc(self, moment):
         now = moment.replace(tzinfo=None)
-        return moment + self._last(now.year, lambda change: change[0] - change[1] <= now)
+        return moment + self._last(now.year, lambda change: change[0] <= now + change[1])
 
     def _last(self, year, happened):
         """The offset after the last change that has happened, or the one before all changes."""
@@ -252,10 +259,12 @@ class OwnZone(tzinfo):
             first, end = datetime(max(year - 1, 1), 1, 1), datetime(min(year + 1, 9999), 1, 2)
             found = []
             for start, more, rules, old, new in self.changes:
-                between = lambda low, high: [wall for wall in (start, *more, *(wall for rule in rules for wall in rule.walls(low, high)))
-                                             if low <= wall <= high]
-                walls = between(first, end) or sorted(between(datetime.min, first))[-1:]
-                found += [(wall, old, new) for wall in walls]
+                between = lambda low, high: (wall for wall in chain((start, *more), *(rule.walls(low, high) for rule in rules))
+                                             if low <= wall <= high)
+                # Going back in steps, because the last change is mostly near, but a zone can start in the year 1.
+                earlier = (max(between(datetime(max(year - back, 1), 1, 1), first), default=None) for back in (10, 100, 9999))
+                walls = list(between(first, end)) or [next(filter(None, earlier), None)]
+                found += [(wall, old, new) for wall in walls if wall]
             self.years[year] = found
         return self.years[year]
 
@@ -492,7 +501,8 @@ def _until(text, zone):
     if len(text) == 8:
         return datetime.combine(datetime.strptime(text, "%Y%m%d"), time(23, 59, 59))
     wall = datetime.strptime(text.removesuffix("Z"), "%Y%m%dT%H%M%S")
-    if text.endswith("Z") and zone is not None:
+    # Some programs write the last day of the year 9999 for a series without an end.
+    if text.endswith("Z") and zone is not None and wall.year < 9999:
         return wall.replace(tzinfo=timezone.utc).astimezone(zone).replace(tzinfo=None, fold=0)
     return wall
 
@@ -543,10 +553,7 @@ class Entry:
 
     @property
     def known(self):
-        """Whether every date can be worked out, and moved with the others."""
-        if any(line.parameters.get("VALUE", "").upper() == "PERIOD" for line in self.master.all("RDATE")) \
-                or any("RANGE" in part.line("RECURRENCE-ID").parameters for part in self.changed.values()):
-            return False
+        """Whether every date can be worked out."""
         try:
             self._rules()
             return True
@@ -555,7 +562,9 @@ class Entry:
 
     def _rules(self):
         start = self.zones.times(self.master.line("DTSTART"))[0]
-        if self.master.line("EXRULE"):
+        if self.master.line("EXRULE") \
+                or any(line.parameters.get("VALUE", "").upper() == "PERIOD" for line in self.master.all("RDATE")) \
+                or any("RANGE" in part.line("RECURRENCE-ID").parameters for part in self.changed.values()):
             raise Unknown("unknown rule")
         rules = [Rule(line.value, start.wall, start.zone) for line in self.master.all("RRULE")]
         if sum(len(each.clocks) for each in rules) > TIMES_A_DAY:
@@ -599,7 +608,7 @@ class Entry:
         try:
             _, rules = self._rules()
         except Unknown:
-            return [Date(start.key(), self.master, start, last)]
+            return [Date(start.key(), self.master, start, last)] if start.key() not in self.changed else []
         size = last.wall - start.wall if start.all_day else last.instant() - start.instant()
         # Two days more on each side cover every zone.
         first, end = (moment.replace(tzinfo=None) for moment in (first - size - 2 * DAY, end + 2 * DAY))
@@ -689,8 +698,16 @@ class Entry:
                 if values := [moved(when).value() for when in times if not when.all_day]:
                     self.master.put_more(name, ",".join(values), start.head)
         for place, line in enumerate(self.master.lines):
-            if line.name == "RRULE" and (until := re.search(r"UNTIL=(\d{8}T\d{6})(Z?)", line.value, re.IGNORECASE)):
+            if line.name == "RRULE" and (until := re.search(r"UNTIL=(\d{8})(?=;|\s*$)", line.value, re.IGNORECASE)):
+                limit = datetime.strptime(until[1], "%Y%m%d")
+                if limit.year == 9999:
+                    continue
+                limit += new_start.date() - start.wall.date()
+                self.master.lines[place] = Line(line.text.replace(until[0], f"UNTIL={limit:%Y%m%d}"))
+            elif line.name == "RRULE" and (until := re.search(r"UNTIL=(\d{8}T\d{6})(Z?)", line.value, re.IGNORECASE)):
                 limit = datetime.strptime(until[1], "%Y%m%dT%H%M%S")
+                if limit.year == 9999:
+                    continue
                 limit = limit.replace(tzinfo=timezone.utc) if until[2] else limit.replace(tzinfo=zone)
                 wall = local(limit) + by
                 # Only a start without a zone has a limit without one.
