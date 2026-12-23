@@ -50,6 +50,8 @@ Rectangle {
     property var wishes: ({}) // account or calendar: whether the user just switched it on
     property var events: []
     property string eventsText: "[]"
+    property var copies: ({}) // by the key of an event, the same event in other calendars
+    property var shownEvents: [] // each appointment once
     property var loaded: ({start: "", end: ""})
     property var coverage: ({complete: true, loading: false, read_at: null})
     property var accounts: null // null until the first answer
@@ -258,13 +260,22 @@ Rectangle {
         })
     }
     function takeRange(reply) {
-        const text = JSON.stringify(reply.events)
+        const text = JSON.stringify([reply.events, reply.same])
         loaded = {start: reply.start, end: reply.end}
         coverage = reply.coverage
         // The same events must not rebuild the view.
         if (text !== eventsText) {
             eventsText = text
             events = reply.events
+            const others = {}
+            const hidden = new Set()
+            for (const keys of reply.same) {
+                const group = events.filter(each => keys.includes(each.key))
+                for (const event of group) others[event.key] = group.filter(each => each !== event)
+                for (const key of keys.slice(1)) hidden.add(key)
+            }
+            copies = others
+            shownEvents = events.filter(each => !hidden.has(each.key))
         }
         if (opened) follow()
     }
@@ -767,7 +778,8 @@ Rectangle {
                 objectName: "month"
                 anchors.fill: parent
                 visible: app.page === "calendar" && app.view === "month" && !app.allOff
-                events: app.view === "month" ? app.events : []
+                events: app.view === "month" ? app.shownEvents : []
+                copies: app.copies
                 firstDay: Days.monthGrid(app.cursor || "2000-01-01", app.settings.first_weekday)[0].date
                 cursor: app.cursor
                 today: app.today
@@ -780,7 +792,8 @@ Rectangle {
                 objectName: "time"
                 anchors.fill: parent
                 visible: app.page === "calendar" && app.view !== "month" && !app.allOff
-                events: app.view === "month" ? [] : app.events
+                events: app.view === "month" ? [] : app.shownEvents
+                copies: app.copies
                 firstDay: app.view === "day" ? app.cursor : Days.weekStart(app.cursor || "2000-01-01", app.settings.first_weekday)
                 dayCount: app.view === "day" ? 1 : 7
                 cursor: app.cursor
@@ -804,6 +817,10 @@ Rectangle {
                 readonly property var account: (app.accounts ?? []).find(each => each.account === app.opened?.account)
                 provider: account?.provider ?? ""
                 accountLabel: account?.label ?? app.opened?.edit?.account_label ?? ""
+                copies: (app.copies[app.opened?.key] ?? []).map(event => ({event: event, place: Words.placeText(
+                    app.calendars.find(each => each.calendar === event.calendar)?.name,
+                    app.accounts?.find(each => each.account === event.account)?.label)}))
+                onCopyRequested: event => app.opened = event
                 onEditRequested: event => app.openEditor(event, event, Words.isWholeSeries(event))
                 onDeleteRequested: (event, whole) => app.deleteEvent(event, whole)
                 onSeriesRequested: (event, purpose) => app.askSeries(event, purpose)

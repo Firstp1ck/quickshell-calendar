@@ -11,7 +11,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from outside import OutsideCase, ROOT, Store, event, local, new_event
+from outside import OutsideCase, ROOT, Store, TEAM, ZONE, event, local, new_event
 import agenda
 
 NOW = "2026-03-10T09:30"
@@ -108,6 +108,17 @@ class DrawingTest(AgendaCase):
         with Store(self.folder) as store:
             color = store.accounts()[0]["color"]
         self.assertEqual(self.bars()[0][:2], (color, agenda.LIGHT))
+
+    def test_an_event_in_several_calendars_is_one_bar_with_every_color(self):
+        self.seed(event("a", "2026-03-10", "2026-03-11", "Fair"), event("b", "2026-03-11", "2026-03-12", "Trip"))
+        self.seed(event("a", "2026-03-10", "2026-03-11", "Fair"), calendar=TEAM)
+        self.assertEqual(self.shown(), ["Today   Fair", "WED     Trip"])
+        both = [{**event("a", "2026-03-10", "2026-03-11", "Fair"), "key": name, "calendar_id": name, "account_id": name,
+                 "color": color, "entry": None} for name, color in (("a", "#112233"), ("b", "#445566"), ("c", "#112233"))]
+        shown = agenda.tooltip(both, local(NOW), ZONE)
+        self.assertEqual(re.findall("background='(#[^']+)'", shown), ["#112233", "#445566"])
+        line = "".join(ET.fromstring(shown).itertext()).split("\n")[-1]
+        self.assertEqual(len(line), agenda.LABEL_CELLS + agenda.BAR_CELLS)
 
     def test_text_color_is_the_readable_one(self):
         self.assertEqual([agenda.text_color(each) for each in ("#ffe066", "#ffffff", "#000000", "#0b8043")],

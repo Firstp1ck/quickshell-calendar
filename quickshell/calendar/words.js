@@ -197,6 +197,11 @@ function count(number, one, many) {
     return number + " " + (number === 1 ? one : many)
 }
 
+// `copies` are the same event in other calendars.
+function copiesText(copies) {
+    return copies.length ? "In " + (copies.length + 1) + " calendars" : ""
+}
+
 // The helper refuses these events, so Edit and Delete are not offered.
 function canChange(event) {
     return !event.view_only && event.edit?.operation !== "delete" && event.edit?.state !== "conflict"

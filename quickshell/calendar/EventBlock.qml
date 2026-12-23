@@ -8,17 +8,22 @@ AbstractButton {
     id: block
     readonly property Theme theme: Theme {}
     property var event
+    property var copies: [] // the same event in other calendars
     property bool first: true // the event begins in this block
     property bool last: true // the event ends in this block
     property bool tall: false // the title may wrap and the time gets its own line
     readonly property bool deleting: event.edit?.operation === "delete"
     readonly property bool roomy: width >= theme.narrow
+    readonly property var colors: [...new Set([event, ...copies].map(each => each.color))]
+    // The colors stand side by side, or above each other where that would take the room of the title.
+    readonly property bool beside: width >= theme.narrow + theme.bar * (colors.length - 1)
+    readonly property int edge: beside ? theme.bar * colors.length : theme.bar
     readonly property string time: event.all_day || !first ? "" : event.start_time
     readonly property int lines: tall ? Math.max(1, Math.floor((height - 4) / (theme.small + 4))) : 1
     padding: 0
     hoverEnabled: true
     text: Words.title(event)
-    Accessible.name: Words.spoken(event)
+    Accessible.name: [Words.spoken(event), Words.copiesText(copies)].filter(Boolean).join(", ")
     Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click() }
     Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click() }
 
@@ -36,10 +41,18 @@ AbstractButton {
             color: block.theme.tint(block.event.color)
             border.color: block.activeFocus ? block.theme.primary : block.hovered ? block.theme.line : "transparent"
         }
-        Rectangle {
-            width: block.theme.bar
-            height: parent.height
-            color: block.event.color
+        Repeater {
+            model: block.colors
+            Rectangle {
+                required property string modelData
+                required property int index
+                objectName: "color"
+                x: block.beside ? index * width : 0
+                y: block.beside ? 0 : index * height
+                width: block.theme.bar
+                height: block.height / (block.beside ? 1 : block.colors.length)
+                color: modelData
+            }
         }
     }
     Loader {
@@ -50,7 +63,7 @@ AbstractButton {
             visible: true
             delay: 500
             width: Math.min(implicitWidth, 360)
-            text: block.text + "\n" + Words.eventTime(block.event)
+            text: [block.text, Words.eventTime(block.event), Words.copiesText(block.copies)].filter(Boolean).join("\n")
             // The default one would show remote text as rich text.
             contentItem: LabelText {
                 objectName: "tip"
@@ -74,7 +87,7 @@ AbstractButton {
             readonly property bool fits: x + implicitWidth + gap + ellipsis.advanceWidth + 2 <= block.width
             readonly property int gap: block.roomy ? 4 : 1
             visible: !!block.event.edit && fits
-            x: block.theme.bar + (block.roomy ? 4 : 1)
+            x: block.edge + (block.roomy ? 4 : 1)
             y: 2
             height: block.theme.small + 3
             text: Words.EDITS[block.event.edit?.state]?.symbol ?? ""
@@ -89,7 +102,7 @@ AbstractButton {
             objectName: "label"
             readonly property bool wraps: block.tall && block.lines > 1 && width >= block.theme.inset
             readonly property bool twoLines: block.tall && block.lines > 1 && block.roomy
-            x: mark.visible ? mark.x + mark.width + mark.gap : block.theme.bar + (block.roomy ? 4 : 2)
+            x: mark.visible ? mark.x + mark.width + mark.gap : block.edge + (block.roomy ? 4 : 2)
             y: block.tall ? 2 : 0
             width: Math.max(0, parent.width - x - 2)
             height: block.tall ? Math.min(implicitHeight, parent.height - 4) : parent.height

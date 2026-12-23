@@ -67,6 +67,10 @@ in the calendar. You can add any number of accounts. Each one gets its own color
   reads them again.
 - Untick a calendar to hide its events. They then also disappear from the Waybar
   tooltip and give no reminders.
+- An event with the same title and time in several calendars, such as a public holiday,
+  is shown once with the colors of all its accounts. Open it to see the other calendars
+  under **Also in**. Editing or deleting it changes only the calendar that is open.
+  An event with an open change is always shown on its own.
 - **Sign in again** appears when the provider refused the stored sign-in. It opens
   the window of GNOME Online Accounts.
 - When you remove an account in GNOME Online Accounts, its stored events are deleted
@@ -145,7 +149,8 @@ would replace unrelated settings.
 [waybar/config.jsonc](waybar/config.jsonc) replaces the `clock` module with
 `custom/calendar`. The text has the same form as `Wed 23 Dec 2026 | 14:05`, in the
 language of your system. The tooltip shows the next 16 events
-within 31 days. Each bar has the color of the account.
+within 31 days. Each bar has the color of the account. An event that several
+calendars have is one bar, with the colors of the other accounts at its end.
 
 - A left click runs `pypr toggle calendar`. Without Pyprland, change `on-click` to
   `~/.local/bin/quickshell-calendar`, which opens a new window on every click.

@@ -17,7 +17,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "quickshell/calendar")]
 from fake_busctl import CLIENT_SECRET, account, write_state
 from fake_provider import FakeProvider
 from goa import Goa
-from helper import Helper
+from helper import Helper, same_events
 from locks import AccountsLock, ReadLock, SendLock
 import model
 from store import Store
@@ -109,6 +109,49 @@ class RequestTest(HelperCase):
     def range(self, start, end):
         reply = self.ask("range", generation=1, start=start, end=end)
         return [each["title"] for each in reply["events"]], reply["coverage"]["complete"]
+
+    def test_the_same_event_in_several_calendars_is_named(self):
+        def event(calendar, title="Fair", **changes):
+            values = {"provider_event_id": f"{calendar}{len(events)}", "version": "1", "title": title, "all_day": True,
+                      "starts": "2026-03-10", "ends": "2026-03-11", **changes}
+            events.append({**model.event(**values), "key": f"{calendar}{len(events)}", "calendar_id": calendar,
+                           "account_id": "account", "entry": None})
+            return events[-1]
+
+        def groups():
+            return [[each["key"] for each in group] for group in same_events(events)]
+        events = []
+        event("a", view_only="read_only_calendar"), event("b", "  FAIR "), event("c")
+        self.assertEqual(groups(), [["b1", "c2", "a0"]])
+        for changes in ({"title": "Fairs"}, {"ends": "2026-03-12"}, {"starts": "2026-03-09"},
+                        {"all_day": False, "starts": "2026-03-10T00:00:00Z", "ends": "2026-03-11T00:00:00Z"}):
+            with self.subTest(changes=changes):
+                events = []
+                event("a"), event("b", **changes)
+                self.assertEqual(groups(), [["a0"], ["b1"]])
+        events = []
+        event("a", ""), event("b", " ")
+        self.assertEqual(groups(), [["a0"], ["b1"]])
+        # Two in one calendar stay two.
+        events = []
+        event("a"), event("a"), event("b")
+        self.assertEqual(groups(), [["a0", "b2"], ["a1"]])
+        events[0]["entry"] = {"state": "conflict"}
+        self.assertEqual(groups(), [["a0"], ["a1", "b2"]])
+
+    def test_range_names_the_same_events(self):
+        self.add_calendars()
+        with Store(self.data) as store:
+            for name in ("home", "extra", "club"):
+                calendar = model.key(ANNA, name)
+                store.replace_months(calendar, ["2026-03"], [
+                    model.event(provider_event_id="e", version="1", title="Fair", all_day=True, starts="2026-03-10", ends="2026-03-11")],
+                    store.calendar_revision(calendar))
+            store.set_calendar_visible(model.key(ANNA, "club"), False)
+        reply = self.ask("range", generation=1, start="2026-03-01", end="2026-04-01")
+        keys = {model.key(ANNA, name, "e") for name in ("home", "extra")}
+        self.assertEqual({each["key"] for each in reply["events"]}, keys)
+        self.assertEqual([set(group) for group in reply["same"]], [keys])
 
     def test_events_are_ordered_by_real_time(self):
         self.add_calendars()

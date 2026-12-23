@@ -8,6 +8,7 @@ FocusScope {
     id: month
     readonly property Theme theme: Theme {}
     property var events: []
+    property var copies: ({}) // by the key of an event, the same event in other calendars
     property string firstDay
     property string cursor
     property string today
@@ -144,6 +145,7 @@ FocusScope {
             EventBlock {
                 required property var modelData
                 event: modelData.event
+                copies: month.copies[event.key] ?? []
                 first: modelData.first
                 last: modelData.last
                 visible: modelData.lane < month.lanes

@@ -148,6 +148,7 @@ Fields: `start` and `end`, dates with `end` exclusive and at most 370 days apart
 - `generation`, `start`, `end`
 - `coverage`: `complete` is false when some of these days were never read for a shown calendar, not in the last two minutes, or need to be read again. Show days as possibly out of date only when `loading` is false too. The stored events are in the reply either way, so keep showing them. `loading` is true while the helper reads some of them, which it starts by itself for days that are not complete. `changed` follows, also when the read failed; `loading` is then false for two minutes or until `sync`. `read_at` is the local moment of the oldest read, or null.
 - `events`: every event that touches one of the days, once, however many days it spans. Its dates can lie outside the range. The order is by `start_date`, all-day events first, then `start_time`, then longer events first, by their real length.
+- `same`: a list of groups of keys from `events`. The events of a group have the same title and times in different calendars, so show only the first of each group. It can be changed if any of them can. Titles are compared without letter case and extra spaces. Events without a title or with an open edit are in no group.
 
 Events of hidden calendars are left out.
 

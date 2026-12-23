@@ -11,7 +11,7 @@ import select
 import sqlite3
 import sys
 import unicodedata
-from helper import event_order
+from helper import event_order, same_events
 import model
 from store import DATABASE, ReadOnlyStore, StoreError, data_folder
 
@@ -22,6 +22,7 @@ DAYS_AHEAD = 31
 MAX_EVENTS = 16
 LABEL_CELLS = 7
 BAR_CELLS = 38
+MAX_COLORS = 6
 CHECK_SECONDS = 2
 LIGHT, DARK = "#ffffff", "#11111b"
 GAP = "<span size='3pt'> </span>"
@@ -95,6 +96,8 @@ def next_days(events, now, zone):
         shown = model.timedelta(minutes=event["starts"] == event["ends"])
         return model.instant(event["ends"]) + shown <= moment
     left = sorted((event for event in events if not ended(event)), key=lambda event: event_order(event, zone))
+    # An appointment that is in several calendars is shown once, with the color of each account.
+    left = [{**group[0], "colors": list(dict.fromkeys(event["color"] for event in group))} for group in same_events(left)]
     days = []
     for number in range(DAYS_AHEAD):
         day = now.date() + number * model.DAY
@@ -110,8 +113,10 @@ def bar(event, day, zone):
     times = model.local_times(event, zone)
     # On later days of a long event its start time would be wrong.
     start = f" {times['start_time']} " if times["start_time"] and times["start_date"] == day.isoformat() else " "
-    name = escape(fit(title(event), BAR_CELLS - len(start)))
-    return f"<span background='{event['color']}' foreground='{text_color(event['color'])}'>{start}<b>{name}</b></span>"
+    color, *others = event["colors"][:MAX_COLORS]
+    name = escape(fit(title(event), BAR_CELLS - len(start) - len(others)))
+    ends = "".join(f"<span background='{each}'> </span>" for each in others)
+    return f"<span background='{color}' foreground='{text_color(color)}'>{start}<b>{name}</b></span>{ends}"
 
 
 def tooltip(events, now, zone):

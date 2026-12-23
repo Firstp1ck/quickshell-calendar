@@ -93,6 +93,31 @@ def event_order(event, zone):
     return first["start_date"], not event["all_day"], first["start_time"] or "", -length, event["title"], event["key"]
 
 
+def same_events(events):
+    """Group the events with the same title and times in different calendars, in the order of `events`.
+
+    The first of a group stands for all: one that can be changed if there is one, otherwise always from the same
+    calendar. An event with an open edit stays alone, so that its state is not hidden.
+    """
+    groups, found = [], {}
+    for event in events:
+        name = " ".join(event["title"].split()).casefold()
+        if event["entry"] or not name:
+            groups.append([event])
+            continue
+        alike = found.setdefault((name, event["all_day"], event["starts"], event["ends"]), [])
+        # Two in one calendar are two appointments, or a mistake that the user has to see.
+        group = next((each for each in alike if all(other["calendar_id"] != event["calendar_id"] for other in each)), None)
+        if group is None:
+            group = []
+            alike.append(group)
+            groups.append(group)
+        group.append(event)
+    for group in groups:
+        group.sort(key=lambda event: (event["view_only"] is not None, event["account_id"], event["calendar_id"]))
+    return groups
+
+
 class Helper:
     """`addresses` has the API address of each provider."""
 
@@ -245,10 +270,12 @@ class Helper:
         if due:
             self.background(self._load, due)
         read_at = coverage["read_at"]
+        events.sort(key=lambda event: event_order(event, zone))
         return {"generation": generation, "start": first, "end": end,
                 "coverage": {"complete": coverage["complete"], "loading": loading,
                              "read_at": read_at and model.local_minute(read_at, zone)},
-                "events": [event_reply(event, zone) for event in sorted(events, key=lambda each: event_order(each, zone))]}
+                "events": [event_reply(event, zone) for event in events],
+                "same": [[event["key"] for event in group] for group in same_events(events) if len(group) > 1]}
 
     def set_calendar_visible(self, request):
         with Store(self.folder) as store:

@@ -23,6 +23,10 @@ SCENES = {
     "month": "",
     "month-synced": "synced()",
     "month-crowded": "crowded()",
+    "month-merged": "merged()",
+    "week-merged": "merged(); app.show('week')",
+    "event-merged": "merged(); open('Quarter planning')",
+    "event-merged-delete": "merged(); open('Quarter planning'); click('delete')",
     "month-event-focused": "app.pick('2026-03-10'); key(Qt.Key_Tab)",
     "week": "app.show('week')",
     "week-edits": "app.pick('2026-03-17'); app.show('week')",
@@ -152,10 +156,10 @@ Item {
             if (!app.accountsAsked) app.askAccounts()
             reply("accounts", {accounts: list, goa_problem: problem ?? null})
         }
-        function range(events, coverage) {
+        function range(events, coverage, same) {
             app.sendRange()
             app.receive({reply: last.range.id, ok: true, generation: last.range.generation, start: "2026-02-23", end: "2026-04-06",
-                         coverage: coverage ?? {complete: true, loading: false, read_at: "2026-03-09T08:30"}, events: events})
+                         coverage: coverage ?? {complete: true, loading: false, read_at: "2026-03-09T08:30"}, events: events, same: same ?? []})
         }
         // Two accounts without edits. The second one was just added.
         function two(state) {
@@ -189,6 +193,19 @@ Item {
             more.push(Object.assign({}, fixtures.range.reply.events.find(each => each.title === "Workshop with Bern"),
                 {key: "edited", start_date: "2026-03-10", end_date: "2026-03-10", start_time: "10:10", end_time: "12:00"}))
             range(more.concat(fixtures.range.reply.events, [long]))
+        }
+        // Some events are also in the calendars of the other accounts.
+        function merged() {
+            const events = fixtures.range.reply.events
+            const homes = fixtures.calendars.reply.calendars
+            const more = ["Quarter planning", "Birthday Tim", "Ski week", "Design review"].map(title => {
+                const event = events.find(each => each.title === title)
+                const others = homes.filter((each, index) => each.color !== event.color
+                    && homes.findIndex(other => other.color === each.color) === index).slice(0, title === "Design review" ? 1 : 9)
+                return [event, ...others.map(each => Object.assign({}, event, {key: title + each.calendar,
+                    calendar: each.calendar, account: each.account, color: each.color}))]
+            })
+            range(events.concat(...more.map(group => group.slice(1))), null, more.map(group => group.map(each => each.key)))
         }
         // The events with other values for one of them.
         function changed(title, change) {

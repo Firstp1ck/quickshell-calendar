@@ -15,6 +15,8 @@ Item {
         property var fixture: null
         SignalSpy { id: edits; target: view; signalName: "editRequested" }
         SignalSpy { id: deletes; target: view; signalName: "deleteRequested" }
+        SignalSpy { id: copies; target: view; signalName: "copyRequested" }
+        SignalSpy { id: cancels; target: view; signalName: "loadingCancelled" }
         SignalSpy { id: links; target: view; signalName: "linkRequested" }
 
         function initTestCase() {
@@ -24,7 +26,7 @@ Item {
             verify(request.responseText, "Set QML_XHR_ALLOW_FILE_READ=1")
             fixture = JSON.parse(request.responseText).reply.events
         }
-        function init() { for (const spy of [edits, deletes, links]) spy.clear() }
+        function init() { for (const spy of [edits, deletes, links, copies, cancels]) spy.clear() }
         function open(title, changes) {
             view.event = Object.assign({}, fixture.find(event => event.title === title), changes)
             wait(20)
@@ -63,6 +65,23 @@ Item {
             mouseClick(part("answer-delete-date"))
             compare([deletes.count, deletes.signalArguments[0][1], view.asking], [1, false, ""])
             compare(edits.signalArguments[0][0].key, view.event.key)
+        }
+        function test_the_same_event_in_other_calendars() {
+            view.parent.height = 640
+            open("Dinner with Lea")
+            view.copies = [{event: {key: "a"}, place: "Family"}, {event: {key: "b"}, place: "Club"}]
+            wait(20)
+            mouseClick(part("delete"))
+            compare(part("question").text, "Delete this event? It stays in 2 other calendars. 2 guests will be notified.")
+            // The question was about the event that is left.
+            mouseClick(part("copy-1"))
+            compare([copies.count, copies.signalArguments[0][0].key, view.asking, deletes.count], [1, "b", "", 0])
+            view.asking = "loading"
+            mouseClick(part("copy-0"))
+            compare([copies.count, cancels.count, view.asking], [2, 1, ""])
+            view.copies = []
+            compare(part("copy-0"), null)
+            view.parent.height = 400
         }
         function test_view_only_shows_the_reason() {
             open("Interview")

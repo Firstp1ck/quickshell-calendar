@@ -9,6 +9,7 @@ FocusScope {
     id: view
     readonly property Theme theme: Theme {}
     property var events: []
+    property var copies: ({}) // by the key of an event, the same event in other calendars
     property string firstDay
     property int dayCount: 7
     property string cursor
@@ -170,6 +171,7 @@ FocusScope {
             EventBlock {
                 required property var modelData
                 event: modelData.event
+                copies: view.copies[event.key] ?? []
                 first: modelData.first
                 last: modelData.last
                 x: modelData.from * view.columnWidth + 2
@@ -229,6 +231,7 @@ FocusScope {
                 required property var modelData
                 readonly property real share: (column.width - 4) / modelData.columns
                 event: modelData.event
+                copies: view.copies[event.key] ?? []
                 first: modelData.first
                 last: modelData.last
                 tall: true

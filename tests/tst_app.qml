@@ -313,6 +313,31 @@ Item {
             compare(app.page, "calendar")
             compare(notices(), ["This event was deleted or moved to a date far away."])
         }
+        function test_same_events_are_shown_once() {
+            const shown = () => part("month").events.map(event => event.key)
+            const first = find("Birthday Tim")
+            const other = app.calendars.find(each => each.account !== first.account)
+            const copy = Object.assign({}, first, {key: "copy", calendar: other.calendar, account: other.account, color: other.color})
+            const all = app.events.concat([copy])
+            app.receive({event: "changed", what: ["events"]})
+            answer("range", {events: all, same: [[first.key, "copy"]]})
+            compare([shown().includes(first.key), shown().includes("copy")], [true, false])
+            app.openEvent(first)
+            wait(20)
+            verify(part("copy-0").text.startsWith(other.name), part("copy-0").text)
+            mouseClick(part("copy-0"))
+            compare([app.page, app.opened.key], ["event", "copy"])
+            // The event is sent as the helper gave it.
+            compare(app.opened, copy)
+            wait(20)
+            mouseClick(part("copy-0"))
+            compare(app.opened.key, first.key)
+            // Only the groups changed.
+            app.receive({event: "changed", what: ["events"]})
+            answer("range", {events: all, same: []})
+            verify(shown().includes("copy"))
+            compare(part("event").copies, [])
+        }
         function test_open_in_browser() {
             app.openEvent(find("Birthday Tim"))
             wait(20)

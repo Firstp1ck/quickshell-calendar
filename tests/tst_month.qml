@@ -96,6 +96,23 @@ Item {
             compare(cell("2026-03-01").x, 0)
             fuzzyCompare(cell("2026-03-07").x, 6 * month.columnWidth, 1)
         }
+        function test_an_event_in_several_calendars_has_all_colors() {
+            const event = Object.assign(allDay("Fair", "2026-03-11", "2026-03-11"), {color: "#112233"})
+            month.copies = {"Fair": [{color: "#445566"}, {color: "#112233"}, {color: "#778899"}]}
+            month.events = [event]
+            const block = blocks("Fair")[0]
+            const bars = () => Array.from(block.background.children).filter(each => each.objectName === "color")
+            compare(bars().map(each => String(each.color)), ["#112233", "#445566", "#778899"])
+            compare(bars().map(each => [each.x, each.y, each.height]), [0, 3, 6].map(x => [x, 0, block.height]))
+            const label = findChild(block, "label")
+            verify(label.x >= 9)
+            verify(block.Accessible.name.endsWith("In 4 calendars"), block.Accessible.name)
+            // Too narrow for three colors side by side.
+            block.width = 50
+            compare(bars().map(each => [each.x, each.y]), [0, 1, 2].map(index => [0, index * block.height / 3]))
+            verify(label.x < 9)
+            month.copies = {}
+        }
         function test_open_edits_have_a_symbol_and_words() {
             for (const [title, words] of [["Dentist", "Change waiting to be sent"], ["Budget 2027", "Change not sent"],
                                           ["Workshop with Bern", "Also changed elsewhere"], ["Return library books", "Deletion waiting to be sent"]]) {

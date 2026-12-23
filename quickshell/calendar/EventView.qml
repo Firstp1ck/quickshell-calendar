@@ -12,10 +12,12 @@ FocusScope {
     property string calendarName
     property string accountLabel
     property string provider
+    property var copies: [] // the same event in other calendars, as {event, place}
     // The question at the bottom: "edit", "delete", "discard", "loading" or "delete-series".
     property string asking: ""
     property var series: null // the loaded series that "delete-series" is about
     property var openSeries: null // the series with its open edit, when the event has the edit of a whole series
+    signal copyRequested(var event)
     signal editRequested(var event)
     signal deleteRequested(var event, bool whole) // confirmed; `event` is the series when `whole`
     signal seriesRequested(var event, string purpose) // "edit" or "delete"
@@ -36,11 +38,12 @@ FocusScope {
         const quiet = provider === "google" && edit.operation === "update" && edit.changed.every(name => name === "reminders")
         return quiet ? "" : Words.guestText(edit.theirs)
     }
+    readonly property string staysText: copies.length ? "It stays in " + Words.count(copies.length, "other calendar", "other calendars") + ". " : ""
     readonly property var questions: ({
         "edit": {text: "Change this date or the whole series?", answers: [["", "Cancel"], ["edit-series", "Whole series"], ["edit-date", "This date"]]},
         "delete": event && Words.isWholeSeries(event) ? deleteSeries(event) : event && Words.hasDates(event)
-            ? {text: "Delete this date or the whole series? " + Words.guestText(event), answers: [["", "Cancel"], ["load-delete", "Whole series"], ["delete-date", "This date"]]}
-            : {text: "Delete this event? " + (event ? Words.guestText(event) : ""), answers: [["", "Cancel"], ["delete-date", "Delete"]]},
+            ? {text: "Delete this date or the whole series? " + staysText + Words.guestText(event), answers: [["", "Cancel"], ["load-delete", "Whole series"], ["delete-date", "This date"]]}
+            : {text: "Delete this event? " + staysText + (event ? Words.guestText(event) : ""), answers: [["", "Cancel"], ["delete-date", "Delete"]]},
         "delete-series": series ? deleteSeries(series) : null,
         "discard": {text: Words.discardText(edit), answers: [["", "Cancel"], ["discard", "Discard"]]},
         "loading": {text: "Loading the series…", answers: [["", "Cancel"]]}
@@ -234,6 +237,43 @@ FocusScope {
             Fact { name: "Where"; value: view.comparing ? "" : view.event?.location ?? "" }
             Fact { name: "Repeats"; value: view.event ? Words.repeatText(view.event) : "" }
             Fact { name: "Calendar"; value: Words.placeText(view.calendarName, view.accountLabel) }
+            RowLayout {
+                visible: view.copies.length > 0
+                spacing: view.theme.inset
+                Layout.fillWidth: true
+                LabelText {
+                    Layout.preferredWidth: 80
+                    Layout.alignment: Qt.AlignTop
+                    Layout.topMargin: 3
+                    text: "Also in"
+                    font.pixelSize: view.theme.button
+                    color: view.theme.muted
+                }
+                Column {
+                    id: places
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Repeater {
+                        model: view.copies
+                        ActionButton {
+                            required property var modelData
+                            required property int index
+                            objectName: "copy-" + index
+                            width: Math.min(implicitWidth, places.width)
+                            implicitHeight: view.theme.strip
+                            outlined: true
+                            text: modelData.place
+                            onClicked: {
+                                const copy = modelData.event
+                                // An open question or a loading series is about the event shown until now.
+                                view.answer("")
+                                body.contentY = 0
+                                view.copyRequested(copy)
+                            }
+                        }
+                    }
+                }
+            }
             Fact { name: "From"; value: view.event?.organizer ?? "" }
             Fact { name: "Guests"; value: view.event?.guests ? Words.count(view.event.guests, "person invited", "people invited") : "" }
             Fact {
