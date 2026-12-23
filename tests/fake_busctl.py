@@ -4,6 +4,8 @@
 The file named by FAKE_BUSCTL_STATE holds {"available": bool, "delay": seconds, "accounts": [...]}, where an
 account has the fields of account() below. Every call is appended to the same path with ".calls" added.
 """
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -21,6 +23,14 @@ def account(account_id, provider="google", identity="anna@example.com", **change
 
 def write_state(path, accounts, available=True, delay=0):
     Path(path).write_text(json.dumps({"available": available, "delay": delay, "accounts": accounts}))
+
+
+@contextmanager
+def locked(path):
+    """Calls for two accounts run at the same time, and one must not undo or half read what the other writes."""
+    with open(f"{path}.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def managed_objects(accounts):
@@ -49,7 +59,8 @@ def main():
     arguments = sys.argv[1:]
     with open(f"{path}.calls", "a") as calls:
         calls.write(json.dumps(arguments) + "\n")
-    state = json.loads(path.read_text())
+    with locked(path):
+        state = json.loads(path.read_text())
     time.sleep(state["delay"])
     if not state["available"]:
         fail("Call failed: The name org.gnome.OnlineAccounts was not provided by any .service files")
@@ -73,10 +84,13 @@ def main():
                 fail(f"Call failed: token refused {CLIENT_SECRET}")
             reply = {"type": "si", "data": [found["token"], 3599]}
         elif (verb, method) == ("call", "EnsureCredentials"):
-            for name in ("attention", "token"):
-                if found[f"{name}_after_ensure"] is not None:
-                    found[name] = found[f"{name}_after_ensure"]
-            path.write_text(json.dumps(state))
+            with locked(path):
+                state = json.loads(path.read_text())
+                found = next(each for each in state["accounts"] if each["id"] == found["id"])
+                for name in ("attention", "token"):
+                    if found[f"{name}_after_ensure"] is not None:
+                        found[name] = found[f"{name}_after_ensure"]
+                path.write_text(json.dumps(state))
             if found["ensure_error"]:
                 fail(f"Call failed: credentials refused {CLIENT_SECRET}")
             reply = {"type": "i", "data": [3599]}
