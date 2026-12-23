@@ -18,6 +18,7 @@ from locks import AccountsLock, SendLock
 import model
 from store import Store
 
+ANNA = model.key("account_1", "google", "anna@example.com")
 FAKE = str(ROOT / "tests/fake_busctl.py")
 
 
@@ -49,8 +50,8 @@ class HelperCase(unittest.TestCase):
     def add_calendars(self):
         self.ask("accounts")
         with Store(self.data) as store:
-            revision = store.account_revision("account_1")
-            store.replace_calendars("account_1", [
+            revision = store.account_revision(ANNA)
+            store.replace_calendars(ANNA, [
                 {"provider_calendar_id": "club", "name": "Club", "writable": False, "main": False},
                 {"provider_calendar_id": "extra", "name": "Extra", "writable": True, "main": False},
                 {"provider_calendar_id": "home", "name": "Home", "writable": True, "main": True}], revision)
@@ -73,20 +74,20 @@ class RequestTest(HelperCase):
     def test_default_calendar(self):
         self.assertIsNone(self.ask("calendars")["default_calendar"])
         self.add_calendars()
-        self.assertEqual(self.ask("calendars")["default_calendar"], model.key("account_1", "home"))
+        self.assertEqual(self.ask("calendars")["default_calendar"], model.key(ANNA, "home"))
         settings = self.ask("settings")
         for name, default in (("extra", "extra"), ("club", "home")):
-            settings["settings"]["default_calendar"] = model.key("account_1", name)
+            settings["settings"]["default_calendar"] = model.key(ANNA, name)
             settings = self.ask("save_settings", settings=settings["settings"], revision=settings["revision"])
             self.assertTrue(settings["ok"])
-            self.assertEqual(self.ask("calendars")["default_calendar"], model.key("account_1", default))
+            self.assertEqual(self.ask("calendars")["default_calendar"], model.key(ANNA, default))
 
     def add_events(self, months, *events):
         """Store a read of the only shown calendar."""
-        home = model.key("account_1", "home")
+        home = model.key(ANNA, "home")
         with Store(self.data) as store:
             for calendar in ("club", "extra"):
-                store.set_calendar_visible(model.key("account_1", calendar), False)
+                store.set_calendar_visible(model.key(ANNA, calendar), False)
             store.replace_months(home, months, [
                 model.event(provider_event_id=title, version=starts, title=title, all_day=False, starts=starts, ends=ends, zone="UTC")
                 for title, starts, ends in events], store.calendar_revision(home))
@@ -119,10 +120,10 @@ class RequestTest(HelperCase):
 
     def test_visibility_and_switching_off_survive_a_restart(self):
         self.add_calendars()
-        home = model.key("account_1", "home")
+        home = model.key(ANNA, "home")
         self.assertTrue(self.ask("set_calendar_visible", calendar=home, visible=False)["ok"])
         self.assertEqual(self.pushes, [{"event": "changed", "what": ["calendars", "events"]}])
-        self.assertTrue(self.ask("set_account_enabled", account="account_1", enabled=False)["ok"])
+        self.assertTrue(self.ask("set_account_enabled", account=ANNA, enabled=False)["ok"])
         self.helper = Helper(self.data, Goa(FAKE), self.output)
         self.assertEqual(self.ask("accounts")["accounts"][0]["state"], "off")
         self.assertEqual({each["calendar"]: each["visible"] for each in self.ask("calendars")["calendars"]}[home], False)
@@ -132,7 +133,7 @@ class RequestTest(HelperCase):
     def test_switching_off_waits_for_a_running_send(self):
         self.add_calendars()
         with patch("helper.SEND_LOCK_SECONDS", 0.1), SendLock(self.data):
-            self.assertEqual(self.ask("set_account_enabled", account="account_1", enabled=False)["code"], "busy")
+            self.assertEqual(self.ask("set_account_enabled", account=ANNA, enabled=False)["code"], "busy")
         self.assertEqual(self.ask("accounts")["accounts"][0]["state"], "active")
 
     def test_settings_conflict(self):

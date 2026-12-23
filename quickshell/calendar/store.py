@@ -24,8 +24,10 @@ MIGRATIONS = ((
     # Every revision is a new value of this one counter, so a number is never used twice.
     "CREATE TABLE counter (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL)",
     "INSERT INTO counter VALUES (1, 0)",
+    # `id` stands for one GOA ID, provider and identity together, so another identity is another account.
     """CREATE TABLE account (
         id TEXT PRIMARY KEY,
+        goa_id TEXT NOT NULL,
         provider TEXT NOT NULL CHECK (provider IN ('google', 'ms_graph')),
         identity TEXT NOT NULL,
         label TEXT NOT NULL,
@@ -36,7 +38,7 @@ MIGRATIONS = ((
         attention INTEGER NOT NULL CHECK (attention IN (0, 1)),
         synced_at TEXT,
         problem TEXT,
-        revision INTEGER NOT NULL DEFAULT 0,
+        revision INTEGER NOT NULL,
         state TEXT NOT NULL GENERATED ALWAYS AS (CASE
             WHEN NOT present THEN 'removed' WHEN NOT calendar_on THEN 'off_in_goa'
             WHEN NOT enabled THEN 'off' ELSE 'active' END) VIRTUAL
@@ -49,7 +51,7 @@ MIGRATIONS = ((
         writable INTEGER NOT NULL CHECK (writable IN (0, 1)),
         main INTEGER NOT NULL CHECK (main IN (0, 1)),
         visible INTEGER NOT NULL DEFAULT 1 CHECK (visible IN (0, 1)),
-        revision INTEGER NOT NULL DEFAULT 0,
+        revision INTEGER NOT NULL,
         UNIQUE (account_id, provider_calendar_id)
     )""",
     f"""CREATE TABLE event (
@@ -241,8 +243,8 @@ class Store:
     # Accounts and calendars
 
     def accounts(self):
-        """Known accounts. A removed one is listed only while it has open edits."""
-        return self._all("""SELECT id, provider, label, color, attention, state, synced_at, problem FROM account
+        """Known accounts. A removed one is listed only while it has open edits. `goa_id` is for Goa.token()."""
+        return self._all("""SELECT id, goa_id, provider, label, color, attention, state, synced_at, problem FROM account
             WHERE present OR EXISTS (SELECT 1 FROM outbox WHERE account_id = account.id)
             ORDER BY present DESC, label, id""")
 
@@ -255,16 +257,20 @@ class Store:
         """Store GOA's complete answer. Return whether anything changed. Use refresh_accounts() for live answers."""
         with self._write():
             before = self._all(self._ACCOUNTS)
-            present = {account["account_id"] for account in listed}
+            present = {model.key(each["goa_id"], each["provider"], each["identity"]): each for each in listed}
             for row in before:
                 if row["id"] not in present:
                     self.db.execute("UPDATE account SET present = 0 WHERE id = ?", (row["id"],))
-            for account in listed:
-                self._part_identities(account)
-                self.db.execute("""INSERT INTO account (id, provider, identity, label, color, calendar_on, attention)
-                    VALUES (:account_id, :provider, :identity, :label, :color, :calendar_on, :attention)
+            for account_id, account in present.items():
+                # Edits of an account that comes back wait for Send, also under the same ID.
+                self.db.execute("""UPDATE outbox SET needs_send = 1
+                    WHERE account_id IN (SELECT id FROM account WHERE id = ? AND NOT present)""", (account_id,))
+                self.db.execute("""INSERT INTO account (id, goa_id, provider, identity, label, color, calendar_on, attention, revision)
+                    VALUES (:id, :goa_id, :provider, :identity, :label, :color, :calendar_on, :attention, :revision)
                     ON CONFLICT (id) DO UPDATE SET label = :label, calendar_on = :calendar_on,
-                        attention = :attention, present = 1""", {**account, "color": self._account_color(account)})
+                        attention = :attention, present = 1""",
+                                {**account, "id": account_id, "color": self._account_color(account_id, account),
+                                 "revision": self._next_revision()})
             self._offer_to_added_accounts()
             # The removed row kept the color; the added account has taken it over.
             self.db.execute("""DELETE FROM account WHERE NOT present
@@ -272,29 +278,13 @@ class Store:
                     AND added.provider = account.provider AND added.identity = account.identity)
                 AND NOT EXISTS (SELECT 1 FROM outbox WHERE account_id = account.id)""")
             after = self._all(self._ACCOUNTS)
-            states = {row["id"]: (row["identity"], row["state"]) for row in before}
+            states = {row["id"]: row["state"] for row in before}
             for row in after:
-                if states.get(row["id"]) != (row["identity"], row["state"]):
+                if states.get(row["id"]) != row["state"]:
                     self._account_changed(row["id"])
             return before != after
 
-    _ACCOUNTS = "SELECT id, provider, identity, label, color, attention, state FROM account ORDER BY id"
-
-    def _part_identities(self, account):
-        """When a known GOA ID reports another identity, keep the old one as a removed account of its own."""
-        old = self._one("SELECT * FROM account WHERE id = ?1 AND (provider, identity) != (?2, ?3)",
-                        account["account_id"], account["provider"], account["identity"])
-        if old is None:
-            return
-        parted = f"{old['id']}:{self._next_revision()}"
-        self.db.execute("""INSERT INTO account (id, provider, identity, label, color, present, calendar_on, attention)
-            VALUES (:parted, :provider, :identity, :label, :color, 0, :calendar_on, :attention)""", {**old, "parted": parted})
-        for entry in self._entries("account_id = ?", old["id"]):
-            target, series = self._place(entry, parted)
-            if entry["target"] != self._place(entry)[0]:
-                target = entry["target"]
-            self._move(entry, parted, target, series)
-        self.db.execute("DELETE FROM account WHERE id = ?", (old["id"],))
+    _ACCOUNTS = "SELECT id, label, color, attention, state FROM account ORDER BY id"
 
     def _next_revision(self):
         return self._one("UPDATE counter SET value = value + 1 RETURNING value")["value"]
@@ -307,10 +297,10 @@ class Store:
             self.db.execute(f"""DELETE FROM {table} WHERE calendar_id IN (SELECT calendar.id FROM calendar
                 JOIN account ON account.id = account_id WHERE account.id = ? AND state != 'active')""", (account_id,))
 
-    def _account_color(self, account):
+    def _account_color(self, account_id, account):
         earlier = self._one("""SELECT color FROM account WHERE id = ?1
             OR (NOT present AND provider = ?2 AND identity = ?3) ORDER BY id = ?1 DESC, id DESC""",
-                            account["account_id"], account["provider"], account["identity"])
+                            account_id, account["provider"], account["identity"])
         if earlier:
             return earlier["color"]
         used = [row["color"] for row in self._all("SELECT color FROM account")]

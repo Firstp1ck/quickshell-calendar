@@ -33,9 +33,9 @@ class GoaTest(unittest.TestCase):
         write_state(self.state, [account("account_2", "ms_graph", "b@example.com", label="Bea", attention=True),
                                  account("account_1", calendar_disabled=True), account("account_3", "imap_smtp")])
         self.assertEqual(self.goa.accounts(), [
-            {"account_id": "account_1", "provider": "google", "identity": "anna@example.com", "label": "anna@example.com",
+            {"goa_id": "account_1", "provider": "google", "identity": "anna@example.com", "label": "anna@example.com",
              "attention": False, "calendar_on": False},
-            {"account_id": "account_2", "provider": "ms_graph", "identity": "b@example.com", "label": "Bea",
+            {"goa_id": "account_2", "provider": "ms_graph", "identity": "b@example.com", "label": "Bea",
              "attention": True, "calendar_on": True}])
 
     def test_unreachable_is_an_error_and_not_an_empty_list(self):

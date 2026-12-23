@@ -38,33 +38,33 @@ class Goa:
                 if account is None or account["ProviderType"]["data"] not in PROVIDERS:
                     continue
                 read = lambda name, kind: self._typed(account[name]["data"], kind)
-                found.append({"account_id": read("Id", str), "provider": read("ProviderType", str),
+                found.append({"goa_id": read("Id", str), "provider": read("ProviderType", str),
                               "identity": read("Identity", str), "label": read("PresentationIdentity", str),
                               "attention": read("AttentionNeeded", bool),
                               "calendar_on": not read("CalendarDisabled", bool)})
-            return sorted(found, key=lambda account: account["account_id"])
+            return sorted(found, key=lambda account: account["goa_id"])
         except (AttributeError, IndexError, KeyError, TypeError):
             raise GoaError("GNOME Online Accounts gave an unexpected answer.") from None
 
-    def token(self, account_id):
+    def token(self, goa_id):
         """Return an access token. Raise SignInNeeded, or GoaError when trying later may help."""
         try:
-            data = self._data("call", self._path(account_id), SERVICE + ".OAuth2Based", "GetAccessToken")
+            data = self._data("call", self._path(goa_id), SERVICE + ".OAuth2Based", "GetAccessToken")
             return self._typed(data[0], str)
         except (GoaError, IndexError, KeyError, TypeError):
-            self._check_sign_in(account_id)
+            self._check_sign_in(goa_id)
             raise GoaError("GNOME Online Accounts cannot give access right now.") from None
 
-    def token_after_refusal(self, account_id, refused):
+    def token_after_refusal(self, goa_id, refused):
         """Return a new token after a 401. An unchanged token means a temporary refusal."""
-        self._check_sign_in(account_id)
-        token = self.token(account_id)
+        self._check_sign_in(goa_id)
+        token = self.token(goa_id)
         if token == refused:
             raise GoaError("The provider refused access for now.")
         return token
 
-    def _check_sign_in(self, account_id):
-        path = self._path(account_id)
+    def _check_sign_in(self, goa_id):
+        path = self._path(goa_id)
         try:
             self._data("call", path, SERVICE + ".Account", "EnsureCredentials")
         except GoaError:
@@ -80,10 +80,10 @@ class Goa:
         return value
 
     @staticmethod
-    def _path(account_id):
-        if not re.fullmatch(r"[A-Za-z0-9_]+", account_id):
+    def _path(goa_id):
+        if not re.fullmatch(r"[A-Za-z0-9_]+", goa_id):
             raise GoaError("The account ID is not valid.")
-        return f"{ROOT}/Accounts/{account_id}"
+        return f"{ROOT}/Accounts/{goa_id}"
 
     def _data(self, verb, *arguments):
         command = [self.busctl, "--user", "--json=short", verb, SERVICE, *arguments]
