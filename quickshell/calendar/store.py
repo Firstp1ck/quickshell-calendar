@@ -382,8 +382,7 @@ class Store:
                 attention = attention OR ?1 IS 'sign_in_needed' WHERE id = ?3""", (problem, model.now(), account_id))
 
     def calendars(self):
-        return self._all("""SELECT calendar.id, account_id, provider_calendar_id, name, color, writable, main, visible, state,
-                (SELECT max(read_at) FROM coverage WHERE calendar_id = calendar.id) AS read_at
+        return self._all("""SELECT calendar.id, account_id, provider_calendar_id, name, color, writable, main, visible, state
             FROM calendar JOIN account ON account.id = account_id
             WHERE present ORDER BY label, account_id, main DESC, name, calendar.id""")
 
@@ -435,8 +434,7 @@ class Store:
             if self.calendar_revision(calendar_id) != revision:
                 raise Outdated("The calendar changed since this read began.")
             place = self._one("SELECT account_id, provider_calendar_id FROM calendar WHERE id = ?", calendar_id)
-            gone = {row["event_key"] for row in self._all("""SELECT event_key, month FROM event_month
-                JOIN event ON event.key = event_key WHERE calendar_id = ?""", calendar_id) if row["month"] in months}
+            gone = self._keys_in(calendar_id, months)
             stale = set()
             for event in events:
                 inside = [month for month in model.months_of(event) if month in months]
@@ -450,17 +448,27 @@ class Store:
                 self._put(calendar_id, key, event, others.union(inside))
                 gone.discard(key)
             for key in gone:
-                others = self._months(key) - set(months)
-                stale |= others
-                if others:
-                    self._set_months(key, others)
-                else:
-                    self.db.execute("DELETE FROM event WHERE key = ?", (key,))
+                # It was deleted or moved, so what the other months show of it is wrong too.
+                stale |= self._months(key) - set(months)
+                self.db.execute("DELETE FROM event WHERE key = ?", (key,))
             self.db.executemany("UPDATE coverage SET stale = 1 WHERE calendar_id = ? AND month = ?",
                                 [(calendar_id, month) for month in stale])
             self.db.executemany("INSERT OR REPLACE INTO coverage (calendar_id, month, read_at) VALUES (?, ?, ?)",
                                 [(calendar_id, month, read_at or model.now()) for month in months])
             self.db.execute("UPDATE calendar SET revision = ? WHERE id = ?", (self._next_revision(), calendar_id))
+
+    def _keys_in(self, calendar_id, months):
+        """The stored events that a read of `months` has to return again."""
+        found = {row["event_key"] for row in self._all("""SELECT event_key, month FROM event_month
+            JOIN event ON event.key = event_key WHERE calendar_id = ?""", calendar_id) if row["month"] in months}
+        for month in months:
+            first, end = model.month_range(month)
+            # An event that was only read with another month counts too. One that just touches the limit
+            # is left out, because the provider may not return it.
+            found |= {row["key"] for row in self._all("""SELECT key FROM event WHERE calendar_id = ?
+                AND CASE WHEN all_day THEN starts || 'T00:00:00Z' ELSE starts END < ?
+                AND CASE WHEN all_day THEN ends || 'T00:00:00Z' ELSE ends END > ?""", calendar_id, end, first)}
+        return found
 
     def _put(self, calendar_id, key, event, months):
         columns = ("key", "calendar_id", *model.EVENT_FIELDS)
@@ -492,10 +500,10 @@ class Store:
                                                              month, before)]
         return found
 
-    def range(self, first, end, zone):
+    def range(self, first, end, zone, before=""):
         """Events on the local days from `first` up to but not including `end`, with open edits drawn over them.
 
-        Return the events and the coverage. Each event also has `key`, `calendar_id`, `color`,
+        Return the events and the coverage, which has what unread() finds for these days. Each event also has `key`, `calendar_id`, `color`,
         `repeat` and `entry`, the open outbox entry or None.
         """
         with self._snapshot():
@@ -519,16 +527,11 @@ class Store:
                 shown[entry["target"]] = self._over(entry)
             months = model.months_between(first, end)
             events = [event for event in shown.values() if model.overlaps(event, first, end, zone)]
-            return events, self._coverage(months)
-
-    def _coverage(self, months):
-        marks = ", ".join("?" * len(months))
-        row = self._one(f"""SELECT count(*) AS calendars, sum(months) AS months, min(read_at) AS read_at FROM (
-            SELECT count(month) FILTER (WHERE NOT stale) AS months, min(read_at) AS read_at FROM calendar
-            JOIN account ON account.id = account_id
-            LEFT JOIN coverage ON calendar_id = calendar.id AND month IN ({marks})
-            WHERE state = 'active' AND visible GROUP BY calendar.id)""", *months)
-        return {"complete": (row["months"] or 0) == row["calendars"] * len(months), "read_at": row["read_at"]}
+            unread = self.unread(months, before)
+            oldest = self._one(f"""SELECT min(read_at) AS read_at FROM coverage JOIN calendar ON calendar.id = calendar_id
+                JOIN account ON account.id = account_id
+                WHERE state = 'active' AND visible AND month IN ({", ".join("?" * len(months))})""", *months)
+            return events, {"complete": not unread, "unread": unread, **oldest}
 
     _EVENTS = """SELECT event.*, color, writable, account_id, provider_calendar_id FROM event
         JOIN calendar ON calendar.id = calendar_id JOIN account ON account.id = account_id"""

@@ -2,9 +2,10 @@
 
 docs/protocol.md describes every message.
 """
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+from queue import SimpleQueue
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -201,7 +202,6 @@ class Helper:
         return {"goa_problem": problem, "accounts": accounts}
 
     def calendars(self, _request):
-        zone = model.local_zone()
         with Store(self.folder) as store:
             rows = store.calendars()
         usable = [row for row in rows if row["writable"] and row["state"] == "active"]
@@ -211,7 +211,6 @@ class Helper:
         return {"default_calendar": default, "calendars": [{
             "calendar": row["id"], "account": row["account_id"], "name": row["name"], "color": row["color"],
             "writable": bool(row["writable"]), "visible": bool(row["visible"]),
-            "read_at": row["read_at"] and model.local_minute(row["read_at"], zone),
         } for row in rows]}
 
     def range(self, request):
@@ -222,10 +221,9 @@ class Helper:
             raise RequestError("bad_request", f"A range needs 1 to {MAX_RANGE_DAYS} days.")
         zone = model.local_zone()
         with Store(self.folder) as store:
-            events, coverage = store.range(first, end, zone)
             old = model.utc_text(model.instant(model.now()) - model.timedelta(seconds=FRESH_SECONDS))
-            needed = store.unread(model.months_between(first, end), old)
-        due, loading = self.sync.claim(needed)
+            events, coverage = store.range(first, end, zone, old)
+        due, loading = self.sync.claim(coverage["unread"])
         if due:
             self.background(self._load, due)
         read_at = coverage["read_at"]
@@ -338,39 +336,57 @@ class Helper:
 
     def status(self, store):
         active = [row for row in store.accounts() if row["state"] == "active"]
-        problems = [row["problem"] for row in active]
+        # A missing sign-in says nothing about the connection.
+        tried = {row["problem"] for row in active if row["problem"] or row["synced_at"]} - {"sign_in_needed"}
         synced = [row["synced_at"] for row in active if row["synced_at"] and not row["attention"]]
         with self.state_lock:
             syncing = bool(self.threads)
         return {"event": "status", "syncing": syncing,
-                # One account that answered proves that there is a connection.
-                "offline": "offline" in problems and None not in problems,
+                # One account that answered, with a refusal too, proves that there is a connection.
+                "offline": tried == {"offline"},
                 "synced_at": model.local_minute(min(synced), model.local_zone()) if synced else None,
                 **store.edit_counts(), "sign_in": [row["id"] for row in active if row["attention"]]}
 
-    def close(self):
-        """End the background work. A request that is still waiting for an answer is left behind."""
+    def close(self, workers=()):
+        """End the background work and the `workers`. What is still waiting for an answer is left behind."""
         with self.output_lock:
             self.stop.set()
         self.wake.set()
         deadline = time.monotonic() + CLOSE_SECONDS
-        with self.state_lock:
-            threads = list(self.threads)
-        for thread in threads:
-            thread.join(max(0, deadline - time.monotonic()))
+        try:
+            for thread in workers:
+                thread.join(max(0, deadline - time.monotonic()))
+            with self.state_lock:
+                threads = list(self.threads)
+            for thread in threads:
+                thread.join(max(0, deadline - time.monotonic()))
+        finally:
+            self.goa.close()
 
 
 def serve(helper, stream):
-    """Answer requests until the stream ends."""
-    threading.Thread(target=helper.watch, daemon=True).start()
-    with ThreadPoolExecutor(WORKERS) as pool:
+    """Answer requests until the stream ends or the process is told to end."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
+    lines = SimpleQueue()
+
+    def work():
+        while (line := lines.get()) is not None:
+            helper.answer(line)
+    # Daemons, unlike the threads of an executor, so that a slow answer never delays the end.
+    workers = [threading.Thread(target=work, daemon=True) for _ in range(WORKERS)]
+    for thread in (*workers, threading.Thread(target=helper.watch, daemon=True)):
+        thread.start()
+    try:
         while line := stream.readline(MAX_LINE):
             if not line.endswith(b"\n") and len(line) == MAX_LINE:
                 while (rest := stream.readline(MAX_LINE)) and not rest.endswith(b"\n"):
                     pass
                 line = b""
-            pool.submit(helper.answer, line)
-    helper.close()
+            lines.put(line)
+    finally:
+        for _ in workers:
+            lines.put(None)
+        helper.close(workers)
 
 
 def main():

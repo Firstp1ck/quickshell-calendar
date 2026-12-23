@@ -65,7 +65,7 @@ A failed request answers `{"reply", "ok": false, "code", "message"}`. `message` 
 | `end_time` | time or null | Null exactly when `all_day` is true. `"00:00"` means the event ends when `end_date` begins, so it is not drawn on that day. |
 | `repeat` | object or null | `{"every": "day" / "week" / "month" / "year", "until": date or null}`. `until` is the last day, inclusive. Only for a new repeating event that was not sent yet, which is shown on its first date only. |
 | `series` | true or false | The event is one date of a series, or a new repeating event |
-| `notes_formatted` | true or false | The provider's notes contain formatting, which saving changed notes removes |
+| `notes_formatted` | true or false | The provider's notes may contain formatting, which saving changed notes removes. Google's notes show it. Microsoft sends text without saying, so it is true for all its notes. |
 | `guests` | number | Number of invited people. If it is above 0 on an editable event, they are notified of a save or delete. |
 | `organizer` | text or null | Name of the organizer when that is someone else |
 | `link` | true or false | Whether `open_link` can open the event in the browser |
@@ -137,14 +137,14 @@ No fields. Asks GNOME Online Accounts and stores the answer. Send the next one o
 No fields. Reply:
 
 - `default_calendar`: the calendar for new events, or null when none is writable. It is the one from the settings while that is usable, otherwise a main calendar.
-- `calendars`: a list of `calendar`, `account`, `name`, `color` (the account's), `writable`, `visible`, and `read_at` (local moment of the last read, or null). Calendars of switched-off accounts are listed, those of removed accounts are not.
+- `calendars`: a list of `calendar`, `account`, `name`, `color` (the account's), `writable` and `visible`. Calendars of switched-off accounts are listed, those of removed accounts are not.
 
 ### `range` (wave 1)
 
 Fields: `start` and `end`, dates with `end` exclusive and at most 370 days apart, and `generation`, a whole number that the reply repeats. Drop a reply whose `generation` is not the latest. Reply:
 
 - `generation`, `start`, `end`
-- `coverage`: `complete` is false when some of these days were never read for a shown calendar, or need to be read again. The stored events are in the reply either way, so keep showing them. `loading` is true while the helper reads some of them, which it starts by itself when they were never read or not in the last two minutes. `changed` follows, also when the read failed; `loading` is then false for two minutes or until `sync`. `read_at` is the local moment of the oldest read, or null.
+- `coverage`: `complete` is false when some of these days were never read for a shown calendar, not in the last two minutes, or need to be read again. Show days as possibly out of date only when `loading` is false too. The stored events are in the reply either way, so keep showing them. `loading` is true while the helper reads some of them, which it starts by itself for days that are not complete. `changed` follows, also when the read failed; `loading` is then false for two minutes or until `sync`. `read_at` is the local moment of the oldest read, or null.
 - `events`: every event that touches one of the days, once, however many days it spans. Its dates can lie outside the range. The order is by `start_date`, all-day events first, then `start_time`, then longer events first, by their real length.
 
 Events of hidden calendars are left out.
@@ -217,7 +217,7 @@ Sent after `hello` and whenever a value changes.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `syncing` | true or false | Reading or sending right now |
-| `offline` | true or false | The last attempt found no connection for any account |
+| `offline` | true or false | The last attempt found no connection for any account that was tried, apart from those that need a new sign-in. A refusal by a provider proves a connection. |
 | `synced_at` | local moment or null | End of the last complete sync. With several accounts the oldest one, without those that need a new sign-in. |
 | `waiting` | number | Edits in the states `waiting` and `sending` |
 | `held`, `failed`, `conflicts` | number | Edits in these states |

@@ -556,11 +556,15 @@ class ReadTest(StoreCase):
                 self.store.db.execute("UPDATE event SET reminders = ?", (wrong,))
 
     def test_coverage(self):
-        coverage = lambda first, end: self.store.range(first, end, ZONE)[1]
-        self.assertEqual(coverage("2026-03-01", "2026-04-01"), {"complete": False, "read_at": None})
-        for calendar, moment in ((HOME, "2026-03-09T08:00:00Z"), (model.key(ANNA_ID, "team"), "2026-03-09T07:00:00Z")):
+        team = model.key(ANNA_ID, "team")
+        coverage = lambda first, end, before="": self.store.range(first, end, ZONE, before)[1]
+        self.assertEqual(coverage("2026-03-01", "2026-04-01"),
+                         {"complete": False, "read_at": None, "unread": sorted([(HOME, MARCH), (team, MARCH)])})
+        for calendar, moment in ((HOME, "2026-03-09T08:00:00Z"), (team, "2026-03-09T07:00:00Z")):
             self.store.replace_months(calendar, [MARCH], [], self.store.calendar_revision(calendar), moment)
-        self.assertEqual(coverage("2026-03-01", "2026-04-01"), {"complete": True, "read_at": "2026-03-09T07:00:00Z"})
+        self.assertEqual(coverage("2026-03-01", "2026-04-01"), {"complete": True, "read_at": "2026-03-09T07:00:00Z", "unread": []})
+        self.assertEqual(coverage("2026-03-01", "2026-04-01", "2026-03-09T07:30:00Z"),
+                         {"complete": False, "read_at": "2026-03-09T07:00:00Z", "unread": [(team, MARCH)]})
         self.assertFalse(coverage("2026-03-31", "2026-04-02")["complete"])
         self.store.set_calendar_visible(HOME, False)
         self.assertEqual(coverage("2026-03-01", "2026-04-01")["read_at"], "2026-03-09T07:00:00Z")

@@ -228,6 +228,9 @@ class SyncingTest(HelperCase):
     def setUp(self):
         super().setUp()
         self.fake.add_event("google", "home", google("Lunch with Lea"))
+        self.start()
+
+    def start(self):
         self.process = subprocess.Popen(
             [sys.executable, "-c", RUN, str(ROOT / "quickshell/calendar"), FAKE, json.dumps(self.addresses)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -318,6 +321,70 @@ class SyncingTest(HelperCase):
         self.assertEqual(self.month("2025-03", "2025-04"), ([], False, False))
         self.assertEqual(len([each for each in self.fake.requests if each["status"] == 403]), 3)
 
+    def test_an_old_month_is_complete_only_after_it_was_read_again(self):
+        self.send("sync")
+        self.send("hello")
+        self.wait(self.status(syncing=False))
+        reply = lambda: self.send("range", generation=1, start="2026-03-01", end="2026-04-01")
+
+        def age():
+            with Store(self.data) as store:
+                store.db.execute("UPDATE coverage SET read_at = '2026-03-09T08:00:00Z'")
+
+        def shown(answer):
+            return [each["title"] for each in answer["events"]], answer["coverage"]
+        old = {"complete": False, "loading": True, "read_at": "2026-03-09T09:00"}
+        reply()
+        self.wait(self.status(syncing=False))
+        self.assertTrue(reply()["coverage"]["complete"])
+        for status in (None, 403):
+            with self.subTest(status=status):
+                age()
+                self.fake.fault(status=status, path="/events", delay=0.3, times=3)
+                self.assertEqual(shown(reply()), (["Lunch with Lea"], old))
+                self.wait(self.status(syncing=False))
+                titles, coverage = shown(reply())
+                self.assertEqual((titles, coverage["complete"], coverage["loading"]), (["Lunch with Lea"], status is None, False))
+                self.assertEqual(coverage["read_at"] == old["read_at"], status is not None)
+        # In the pause after a failure nothing is read, and the notice stays.
+        self.fake.requests.clear()
+        self.assertEqual(shown(reply()), (["Lunch with Lea"], {**old, "loading": False}))
+        self.assertEqual(self.fake.requests, [])
+
+    def test_the_end_does_not_wait_for_a_request(self):
+        for how in ("end of the input", "signal"):
+            with self.subTest(how=how):
+                if how == "signal":
+                    self.start()
+                self.send("hello")
+                write_state(self.state, [account("account_1")], delay=20)
+                for number in range(100, 106):
+                    self.process.stdin.write(json.dumps({"id": number, "request": "accounts"}).encode() + b"\n")
+                self.process.stdin.flush()
+                deadline = time.monotonic() + 10
+                while not (children := self.children()) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(children)
+                began = time.monotonic()
+                if how == "signal":
+                    self.process.terminate()
+                    self.process.wait(10)
+                self.end()
+                self.assertLess(time.monotonic() - began, 3)
+                while any(map(self.running, children)) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertEqual([each for each in children if self.running(each)], [])
+
+    def children(self):
+        return [int(each) for path in Path(f"/proc/{self.process.pid}/task").glob("*/children") for each in path.read_text().split()]
+
+    @staticmethod
+    def running(process_id):
+        try:
+            return Path(f"/proc/{process_id}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+
     def test_requests_are_answered_during_a_slow_read_and_the_end_does_not_wait(self):
         self.send("accounts")
         self.fake.fault(delay=8, times=5)
@@ -347,6 +414,20 @@ class SyncingTest(HelperCase):
             store.record_sync(ANNA, "offline")
         self.wait(self.changed("accounts"))
         self.wait(self.status(offline=True))
+
+    def test_offline_only_when_no_account_has_an_answer(self):
+        with Store(self.data) as store:
+            store.apply_accounts([{"goa_id": name, "provider": "google", "identity": f"{name}@example.com", "label": name,
+                                   "attention": False, "calendar_on": True} for name in ("one", "two", "three")])
+            one, two, _ = [each["id"] for each in store.accounts()]
+            offline = lambda: self.helper.status(store)["offline"]
+            self.assertFalse(offline())
+            store.record_sync(one, "offline")
+            # The other accounts were never tried.
+            self.assertTrue(offline())
+            for problem, expected in (("no_access", False), ("offline", True), ("sign_in_needed", True), ("provider_error", False), (None, False)):
+                store.record_sync(two, problem)
+                self.assertEqual(offline(), expected, problem)
 
     def test_nothing_private_is_stored_or_logged(self):
         self.fake.fault(status=403, path="/calendars/club")

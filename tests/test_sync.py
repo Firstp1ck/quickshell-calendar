@@ -338,6 +338,26 @@ class MonthTest(SyncCase):
         with Store(self.folder) as store:
             self.assertIn((HOME, "2025-05"), store.unread(["2025-05"]))
 
+    def test_an_event_that_left_is_gone_from_every_month(self):
+        later = {"start": {"dateTime": "2025-06-10T10:00:00+02:00"}, "end": {"dateTime": "2025-06-10T11:00:00+02:00"}}
+        # When only June was read before, nothing but its dates tells that the event touches May too.
+        for known in (["2025-06"], ["2025-05", "2025-06"]):
+            for change, june in ((None, []), (later, ["Trip"])):
+                with self.subTest(known=known, change=change):
+                    trip = self.fake.add_event("google", "home", google("Trip", "2025-05-31T22:00:00+02:00", "2025-06-01T04:00:00+02:00"))
+                    for month in known:
+                        self.load((HOME, month))
+                    self.assertEqual(self.titles("2025-06-01", "2025-06-02"), ["Trip"])
+                    self.fake.change_event("google", "home", trip, change)
+                    self.load((HOME, "2025-05"))
+                    self.assertEqual(self.titles("2025-05-01", "2025-07-01"), [])
+                    with Store(self.folder) as store:
+                        self.assertEqual([each for each in store.unread(["2025-05", "2025-06"]) if each[0] == HOME], [(HOME, "2025-06")])
+                    self.load((HOME, "2025-06"))
+                    self.assertEqual(self.titles("2025-05-01", "2025-07-01"), june)
+                    if change:
+                        self.fake.change_event("google", "home", trip, None)
+
     def test_local_days_at_the_border_and_clock_changes(self):
         # In Zurich these are the first and the last minutes of the month, but not in UTC.
         for title, start in (("First", "2025-03-01T00:00:00+01:00"), ("Last", "2025-03-31T23:30:00+02:00"),

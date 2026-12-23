@@ -12,8 +12,7 @@
         "name": "Office",
         "color": "#0277bd",
         "writable": true,
-        "visible": true,
-        "read_at": "2026-03-09T08:30"
+        "visible": true
       },
       {
         "calendar": "525e399e8929790800261b08",
@@ -21,8 +20,7 @@
         "name": "Home",
         "color": "#0b8043",
         "writable": true,
-        "visible": true,
-        "read_at": "2026-03-09T08:30"
+        "visible": true
       },
       {
         "calendar": "a65ad2b89aa24417aa782dee",
@@ -30,8 +28,7 @@
         "name": "Family",
         "color": "#0b8043",
         "writable": true,
-        "visible": true,
-        "read_at": "2026-03-09T08:30"
+        "visible": true
       },
       {
         "calendar": "7a0818caa18a9d7fc5f0b880",
@@ -39,8 +36,7 @@
         "name": "Matches",
         "color": "#ad1457",
         "writable": false,
-        "visible": true,
-        "read_at": "2026-03-09T08:30"
+        "visible": true
       }
     ]
   }
