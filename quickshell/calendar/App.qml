@@ -45,6 +45,7 @@ Rectangle {
     property var calendars: []
     property var status: null
     property double syncAsked: 0
+    property var syncedAccounts: [] // the accounts known when a sync started, whether it worked or not
 
     readonly property string firstDay: !cursor ? "" : view === "month" ? Days.monthGrid(cursor, settings.first_weekday)[0].date
         : view === "week" ? Days.weekStart(cursor, settings.first_weekday) : cursor
@@ -100,7 +101,7 @@ Rectangle {
     Component.onCompleted: tick()
     onActiveChanged: if (active) {
         tick()
-        syncIfOld()
+        syncIfNeeded(true)
     }
     onFirstDayChanged: askRange()
     onDayCountChanged: askRange()
@@ -161,7 +162,7 @@ Rectangle {
         } else if (data.event === "status") {
             const first = !status
             status = data
-            if (first) syncIfOld()
+            syncIfNeeded(first)
         } else if (pending[data.reply]) {
             const request = pending[data.reply]
             delete pending[data.reply]
@@ -230,6 +231,7 @@ Rectangle {
                 accounts = reply.accounts
                 goaProblem = reply.goa_problem
             }
+            syncIfNeeded(false)
             if (accountsAgain) askAccounts()
             // Another process, such as the background sync, is reading the accounts.
             else if (reply.code === "busy") accountsRetry.restart()
@@ -239,13 +241,17 @@ Rectangle {
     function sync() {
         report("")
         syncAsked = clock().getTime()
-        send("sync", {}, () => {})
+        const known = (accounts ?? []).map(each => each.account)
+        send("sync", {}, reply => { if (reply.started) syncedAccounts = known })
     }
-    function syncIfOld() {
+    // Reads an account once that was just added, and with `aged` also when the last sync is some time ago.
+    function syncIfNeeded(aged) {
         if (!active || !status || status.syncing) return
         const old = clock().getTime() - 120000
         const last = status.synced_at ? new Date(status.synced_at).getTime() : 0
-        if (last < old && syncAsked < old) sync()
+        const added = !accountsAsked && (accounts ?? []).some(each =>
+            each.state === "active" && !each.synced_at && !each.problem && !syncedAccounts.includes(each.account))
+        if (aged && last < old && syncAsked < old || added) sync()
     }
 
     // Moving around

@@ -333,6 +333,40 @@ Item {
             }
             stage.width = 860
         }
+        function test_days_being_read_again_are_loading_and_not_out_of_date() {
+            const before = app.events.length
+            app.receive({event: "changed", what: ["events"]})
+            answer("range", {coverage: {complete: false, loading: true, read_at: "2026-03-09T08:30"}})
+            tryVerify(() => notices().length > 0, 2000)
+            compare(notices(), ["Loading…"])
+            compare(app.events.length, before)
+        }
+        function test_a_new_account_is_read_once() {
+            const accounts = changes => ({accounts: [fixtures.accounts.reply.accounts[0],
+                Object.assign({}, fixtures.accounts.reply.accounts[1], {synced_at: null, edits: []}, changes)]})
+            const news = changes => {
+                app.receive({event: "changed", what: ["accounts"]})
+                answer("accounts", accounts(changes))
+            }
+            const started = value => app.receive({reply: asked("sync").pop().id, ok: true, started: value})
+            status({syncing: false, synced_at: "2026-03-10T10:19"})
+            app.active = true
+            news({state: "off"})
+            compare(asked("sync").length, 0)
+            news({})
+            compare(asked("sync").length, 1)
+            // Another process was reading and may have missed the account.
+            started(false)
+            news({})
+            compare(asked("sync").length, 2)
+            started(true)
+            status({syncing: true, synced_at: "2026-03-10T10:19"})
+            news({})
+            status({syncing: false, synced_at: "2026-03-10T10:19"})
+            news({problem: {code: "offline", message: "No connection."}})
+            news({})
+            compare(asked("sync").length, 2)
+        }
         function test_loading_appears_late() {
             app.pick("2026-06-10")
             tryVerify(() => asked("range").length === 1)

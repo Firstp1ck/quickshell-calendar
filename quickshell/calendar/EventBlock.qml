@@ -70,7 +70,10 @@ AbstractButton {
         LabelText {
             id: mark
             objectName: "mark"
-            visible: !!block.event.edit
+            // The title, or at least its ellipsis, comes first.
+            readonly property bool fits: x + implicitWidth + gap + ellipsis.advanceWidth + 2 <= block.width
+            readonly property int gap: block.roomy ? 4 : 1
+            visible: !!block.event.edit && fits
             x: block.theme.bar + (block.roomy ? 4 : 1)
             y: 2
             height: block.theme.small + 3
@@ -86,17 +89,28 @@ AbstractButton {
             objectName: "label"
             readonly property bool wraps: block.tall && block.lines > 1 && width >= block.theme.inset
             readonly property bool twoLines: block.tall && block.lines > 1 && block.roomy
-            x: mark.visible ? mark.x + mark.width + (block.roomy ? 4 : 1) : block.theme.bar + (block.roomy ? 4 : 2)
+            x: mark.visible ? mark.x + mark.width + mark.gap : block.theme.bar + (block.roomy ? 4 : 2)
             y: block.tall ? 2 : 0
             width: Math.max(0, parent.width - x - 2)
             height: block.tall ? Math.min(implicitHeight, parent.height - 4) : parent.height
-            visible: width >= ellipsis.width
+            visible: width >= ellipsis.advanceWidth
             text: block.time && block.roomy && !twoLines ? block.time + " " + block.text : block.text
             font.pixelSize: block.theme.tiny
             font.strikeout: block.deleting
             color: block.deleting ? block.theme.muted : block.theme.ink
             wrapMode: wraps ? Text.Wrap : Text.NoWrap
             maximumLineCount: block.roomy ? Math.max(1, block.lines - (twoLines ? 1 : 0)) : Math.min(3, block.lines)
+        }
+        Rectangle {
+            objectName: "dot"
+            visible: !!block.event.edit && !mark.fits
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 1
+            width: 5
+            height: width
+            radius: width / 2
+            color: mark.color
         }
         TextMetrics {
             id: ellipsis

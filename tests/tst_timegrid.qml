@@ -35,6 +35,7 @@ Item {
         function init() {
             opened = []
             events = []
+            grid.parent.width = 860
             show("2026-03-09", 7, "2026-03-10")
             grid.today = "2026-03-10"
             grid.minute = 620
@@ -166,12 +167,29 @@ Item {
                 for (const block of crowd(count)) {
                     const mark = findChild(block, "mark")
                     const label = findChild(block, "label")
-                    compare(mark.visible, !!block.event.edit)
+                    const dot = findChild(block, "dot")
+                    compare(mark.visible || dot.visible, !!block.event.edit)
+                    verify(!mark.visible || !dot.visible)
+                    if (dot.visible) verify(dot.x >= 0 && dot.x + dot.width <= block.width && dot.y + dot.height <= block.height, count + " dot")
                     if (mark.visible) verify(mark.x + Math.max(mark.width, mark.contentWidth) <= block.width, count + " " + mark.contentWidth)
                     if (label.visible) verify(label.x + label.width <= block.width, count + " label")
-                    if (!mark.visible && block.width >= 16) verify(label.visible && label.contentWidth > 0, count + " no label")
+                    if (block.width >= 16) verify(label.visible && label.contentWidth > 0, count + " no label")
                 }
             }
+        }
+        function test_edited_events_keep_their_title_in_the_smallest_window() {
+            grid.parent.width = 650
+            wait(20)
+            for (let count = 1; count < 5; count++) {
+                for (const block of crowd(count)) {
+                    const label = findChild(block, "label")
+                    verify(label.visible && label.contentWidth > 0 && label.contentWidth <= label.width + 1, count + " " + block.width)
+                    verify(!block.event.edit || findChild(block, "mark").visible || findChild(block, "dot").visible)
+                }
+            }
+            // The mark takes no room from the title.
+            const [edited, other] = crowd(4)
+            compare(findChild(edited, "label").width, findChild(other, "label").width)
         }
         function test_tooltip_is_plain_text() {
             grid.events = [Object.assign({}, fixture.find(event => event.title === "Interview"), {title: "<b>Bold</b> plan"})]
