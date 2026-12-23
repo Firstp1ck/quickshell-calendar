@@ -1,0 +1,64 @@
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "quickshell/calendar"))
+from locks import Busy, ReadLock, SendLock
+
+HOLD = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from locks import SendLock
+with SendLock(sys.argv[2]):
+    print("held", flush=True)
+    sys.stdin.readline()
+"""
+
+
+class LockTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def hold_elsewhere(self):
+        process = subprocess.Popen([sys.executable, "-c", HOLD, str(ROOT / "quickshell/calendar"), str(self.folder)],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.communicate, timeout=10)
+        self.addCleanup(process.kill)
+        self.assertEqual(process.stdout.readline(), "held\n")
+        return process
+
+    def test_another_process_keeps_the_lock_until_it_ends(self):
+        process = self.hold_elsewhere()
+        with self.assertRaises(Busy):
+            SendLock(self.folder).__enter__()
+        with ReadLock(self.folder) as other:
+            self.assertTrue(other.held)
+        # A crash must not leave the lock behind.
+        process.kill()
+        with SendLock(self.folder, wait=5) as lock:
+            self.assertTrue(lock.held)
+        self.assertFalse(lock.held)
+
+    def test_waiting_ends_at_the_deadline(self):
+        with SendLock(self.folder):
+            began = time.monotonic()
+            with self.assertRaises(Busy):
+                SendLock(self.folder, wait=0.2).__enter__()
+            self.assertTrue(0.2 <= time.monotonic() - began < 5)
+
+    def test_lock_is_released_after_an_error(self):
+        with self.assertRaises(KeyError), SendLock(self.folder):
+            raise KeyError
+        with SendLock(self.folder) as lock:
+            self.assertTrue(lock.held)
+        self.assertEqual((self.folder / "send.lock").stat().st_mode & 0o777, 0o600)
+
+
+if __name__ == "__main__":
+    unittest.main()
