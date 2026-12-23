@@ -95,7 +95,8 @@ MIGRATIONS = ((
         stale INTEGER NOT NULL DEFAULT 0 CHECK (stale IN (0, 1)),
         PRIMARY KEY (calendar_id, month)
     ) WITHOUT ROWID""",
-    # `target` holds one open entry per event. `sent` is set while a request may have reached the provider.
+    # `target` holds one open entry per event. `sent` is set while a request may have reached the provider, which
+    # left at `sent_at`. `send_again` is the user's permission to repeat a create with an unclear result.
     # `needs_send` marks edits of an account that was added again; only the user's Send clears it.
     """CREATE TABLE outbox (
         operation_id TEXT PRIMARY KEY,
@@ -115,6 +116,8 @@ MIGRATIONS = ((
         base TEXT,
         wanted TEXT,
         sent TEXT,
+        sent_at TEXT,
+        send_again INTEGER NOT NULL DEFAULT 0 CHECK (send_again IN (0, 1)),
         then_delete INTEGER NOT NULL DEFAULT 0 CHECK (then_delete IN (0, 1)),
         needs_send INTEGER NOT NULL DEFAULT 0 CHECK (needs_send IN (0, 1)),
         state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'failed', 'conflict')),
@@ -130,6 +133,8 @@ MIGRATIONS = ((
         CHECK ((operation = 'delete') = (wanted IS NULL)),
         CHECK (state != 'conflict' OR (operation != 'create' AND sent IS NULL)),
         CHECK (sent IS NULL OR (json_valid(sent) AND json_type(sent) = 'object')),
+        CHECK ((sent IS NULL) = (sent_at IS NULL)),
+        CHECK (send_again = 0 OR (operation = 'create' AND sent IS NOT NULL)),
         CHECK (theirs IS NULL OR state = 'conflict'),
         CHECK (then_delete = 0 OR (operation != 'delete' AND sent IS NOT NULL))
     )""",
@@ -144,6 +149,8 @@ MIGRATIONS = ((
     )""",
 ),)
 
+# A request without an answer may be carried out by the provider for this long after it left.
+ARRIVAL_LIMIT = model.timedelta(minutes=10)
 ACTIVE = "EXISTS (SELECT 1 FROM account WHERE account.id = outbox.account_id AND account.state = 'active')"
 SENDABLE = f"state = 'waiting' AND NOT needs_send AND {ACTIVE}"
 
@@ -615,6 +622,7 @@ class Store:
 
     @staticmethod
     def _over_series(entry, event):
+        """One date with a change of its series drawn over it. What the date has of its own stays until it is read again."""
         base, wanted = entry["base"], entry["wanted"] or {}
         event = {**event, "entry": entry, **{name: wanted[name] for name in (*model.TEXTS, "reminders")
                                              if name in wanted and event[name] == base[name]}}
@@ -626,7 +634,6 @@ class Store:
                 return event
             minutes = [int((after - before).total_seconds() // 60) for before, after in zip(old, new)]
             try:
-        """One date with a change of its series drawn over it. What the date has of its own stays until it is read again."""
                 event["starts"], event["ends"] = model.shift_series(event["starts"], event["ends"],
                                                                     wanted["zone"], *minutes)
             except model.Invalid:
@@ -866,6 +873,8 @@ class Store:
             wanted = entry["wanted"]
             if choice == "keep_mine":
                 wanted = _without_unchanged(wanted, theirs, theirs)
+            if choice in ("keep_mine", "delete_anyway") and wanted != {} and (reason := model.protection(theirs, wanted)):
+                raise Refused("view_only", model.VIEW_ONLY[reason])
             self._outdate_reads(entry)
             if choice == "keep_theirs" or wanted == {}:
                 self._remove(entry)
@@ -878,8 +887,6 @@ class Store:
                              operation="create", create_id=new_operation_id, provider_event_id=None,
                              base=None, base_version=None, wanted={**fields, **wanted, "repeat": None},
                              state="waiting", code=None, message=None)
-            if choice in ("keep_mine", "delete_anyway") and wanted != {} and (reason := model.protection(theirs, wanted)):
-                raise Refused("view_only", model.VIEW_ONLY[reason])
             else:
                 self._update(entry, base=theirs, base_version=theirs["version"], wanted=wanted, theirs=None,
                              state="waiting", code=None, message=None)
@@ -902,7 +909,8 @@ class Store:
             for operation_id in operation_ids:
                 entry = self._entry_of(operation_id)
                 if entry and entry["state"] in ("waiting", "failed"):
-                    self._update(self._retry(entry), needs_send=0)
+                    unclear = entry["state"] == "failed" and entry["operation"] == "create" and entry["sent"] is not None
+                    self._update(self._retry(entry), needs_send=0, send_again=int(unclear or entry["send_again"]))
 
     # Outbox: what the sender reports. Everything here needs the send lock, held since recover().
 
@@ -940,15 +948,33 @@ class Store:
                 WHERE operation_id = ? AND {SENDABLE}""", (operation_id,))
             return self._entry_of(operation_id) if claimed.rowcount else None
 
-    def record_sent(self, operation_id, lock):
-        """Store the fields about to leave and return the entry to send, or None when nothing may be sent."""
+    def record_sent(self, operation_id, lock, checked=None):
+        """Store the fields about to leave and return the entry to send, or None when nothing may be sent.
+
+        `checked` is the entry the sender looked at. When the user deleted the event since then, nothing is recorded
+        and the entry is returned as it is now. An entry with an earlier request can only be a create whose event was
+        not found: it is repeated with the same fields, because either request may be the one that arrives.
+        """
         with self._write():
             entry = self._sending(operation_id, lock)
-            if entry and entry["sent"] is not None:
+            if entry and checked and (entry["operation"], entry["then_delete"]) != (checked["operation"], checked["then_delete"]):
+                return entry
+            if entry and entry["sent"] is not None and not (checked and checked["sent"] is not None and entry["operation"] == "create"):
                 raise RuntimeError("An earlier request has to be checked first")
-            recorded = self.db.execute(f"""UPDATE outbox SET sent = coalesce(wanted, '{{}}')
-                WHERE operation_id = ? AND {ACTIVE}""", (operation_id,))
+            recorded = self.db.execute(f"""UPDATE outbox SET sent = coalesce(sent, wanted, '{{}}'), sent_at = ?, send_again = 0
+                WHERE operation_id = ? AND {ACTIVE}""", (model.now(), operation_id))
             return self._entry_of(operation_id) if recorded.rowcount else None
+
+    def not_found(self, operation_id, lock, asked_at):
+        """The provider had no event of a new one when it was asked at `asked_at`. Its request may still be carried out.
+
+        Return the entry, or None when the user deleted the event and it cannot arrive any more.
+        """
+        with self._write():
+            entry = self._sending(operation_id, lock)
+            if entry and entry["then_delete"] and model.instant(asked_at) - model.instant(entry["sent_at"]) >= ARRIVAL_LIMIT:
+                return self._unsent(entry)
+            return entry
 
     def not_applied(self, operation_id, lock, found=None):
         """The last request changed nothing. `found` is the current event when only its version moved.
@@ -966,7 +992,7 @@ class Store:
         if entry is None:
             return None
         then_delete = entry["then_delete"]
-        entry = self._update(entry, sent=None, then_delete=0)
+        entry = self._update(entry, sent=None, sent_at=None, send_again=0, then_delete=0)
         if not then_delete:
             return entry
         if entry["operation"] == "create":

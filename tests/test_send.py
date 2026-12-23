@@ -1,4 +1,5 @@
 """Edits on their way from the outbox to the local providers. What counts is what the provider was asked and has."""
+from datetime import timedelta
 import json
 from pathlib import Path
 import subprocess
@@ -150,6 +151,17 @@ class SendCase(SyncCase):
         writes, self.fake.writes = self.fake.writes, []
         return [(each["method"], each["status"]) for each in writes]
 
+    def press_send(self):
+        with self.store() as store:
+            store.allow_send([self.entry()["operation_id"]])
+
+    def confirm_repeat(self, provider, method):
+        """A create that may have arrived is not repeated at Microsoft before the user wants it."""
+        if (provider, method) == (MICROSOFT, "POST"):
+            self.assertEqual(self.edits(), [("failed", "unclear", "create")])
+            self.press_send()
+            self.sync.send()
+
     def prepare(self, provider, kind):
         """Queue one edit. Return a function that checks its result at the provider and in the store."""
         name = "summary" if provider == GOOGLE else "subject"
@@ -239,13 +251,15 @@ class OneChangeTest(SendCase):
 
     def test_a_process_killed_before_or_after_the_request(self):
         for when, arrived in (("before", 0), ("after", 1)):
-            for _, _, check in self.each_edit():
+            for provider, method, check in self.each_edit():
                 process = self.sender(when)
                 process.stdin.write("\n")
                 process.stdin.flush()
                 self.assertEqual(process.wait(20), 9)
                 self.assertEqual(([each[0] for each in self.edits()], len(self.fake.writes)), (["sending"], arrived))
                 self.sync.send()
+                if not arrived:
+                    self.confirm_repeat(provider, method)
                 self.assertEqual((self.edits(), len(self.fake.writes)), ([], 1), when)
                 check()
 
@@ -262,20 +276,6 @@ class OneChangeTest(SendCase):
         for check in checks:
             check()
 
-    def test_an_empty_outbox_writes_nothing(self):
-        self.add(GOOGLE)
-        self.add_series(MICROSOFT)
-        for _ in range(2):
-            self.sync.run()
-            self.sync.send()
-            self.load((HOME, "2025-01"), (OFFICE, "2025-01"))
-            self.sync = Sync(self.folder, self.sync.goa, self.sync.addresses)
-        self.assertEqual(self.fake.writes, [])
-
-
-class ProblemTest(SendCase):
-    def setUp(self):
-        super().setUp()
     def test_an_answer_with_another_status_or_event_settles_nothing(self):
         # None of these did what was asked, although the status says success.
         for status in (202, 206):
@@ -299,6 +299,20 @@ class ProblemTest(SendCase):
                     title = "Brunch" if kind == "update" else f"Hike {self.number - 1}"
                     self.assertEqual([len(self.dates(provider, each)) for each in ("Other", title)], [1, 1])
 
+    def test_an_empty_outbox_writes_nothing(self):
+        self.add(GOOGLE)
+        self.add_series(MICROSOFT)
+        for _ in range(2):
+            self.sync.run()
+            self.sync.send()
+            self.load((HOME, "2025-01"), (OFFICE, "2025-01"))
+            self.sync = Sync(self.folder, self.sync.goa, self.sync.addresses)
+        self.assertEqual(self.fake.writes, [])
+
+
+class ProblemTest(SendCase):
+    def setUp(self):
+        super().setUp()
         self.sync.run()
 
     def test_offline(self):
@@ -324,12 +338,14 @@ class ProblemTest(SendCase):
 
     def test_temporary_answers_leave_the_edit_waiting(self):
         for fault in ({"status": 429}, {"status": 503}):
-            for _, method, check in self.each_edit():
+            for provider, method, check in self.each_edit():
                 self.fake.fault(method=method, times=2, **fault)
                 self.sync.send()
                 self.assertEqual([each[:2] for each in self.edits()], [("waiting", "provider_error")])
                 self.fake.faults.clear()
                 self.sync.send()
+                if fault["status"] == 503:
+                    self.confirm_repeat(provider, method)
                 self.assertEqual(self.edits(), [])
                 check()
 
@@ -453,6 +469,157 @@ class ProblemTest(SendCase):
                 key = self.create(provider)
                 self.during("POST", lambda: self.delete(key))
                 self.assertEqual((self.edits(), self.titles_at(provider)), ([], []))
+
+    def lost(self, provider, **changes):
+        """A create whose request may have arrived, while its lookup failed too. Return its key."""
+        key = self.create(provider, **changes)
+        self.fake.fault(method="POST", status=503)
+        self.fake.fault(method="GET", status=400)
+        self.sync._send_all()
+        self.assertEqual(self.edits(), [("waiting", "provider_error", "create")])
+        return key
+
+    def test_a_deleted_new_event_that_arrives_late(self):
+        for provider in BOTH:
+            with self.subTest(provider=provider), patch("transport.TIMEOUT_SECONDS", 0.5):
+                self.take_writes()
+                key = self.create(provider)
+                self.fake.fault(method="POST", delay=1.2)
+                thread = threading.Thread(target=self.sync.send, daemon=True)
+                thread.start()
+                self.until(lambda: self.fake.writes)
+                self.delete(key)
+                thread.join(20)
+                self.assertEqual((self.edits(), self.titles_at(provider)), ([("waiting", "provider_error", "create")], []))
+                self.until(lambda: self.titles_at(provider))
+                self.sync.send()
+                self.assertEqual((self.edits(), self.titles_at(provider)), ([], []))
+                self.assertEqual([each["method"] for each in self.fake.writes], ["POST", "DELETE"])
+
+    def test_a_deleted_new_event_that_never_arrives_is_settled_after_ten_minutes(self):
+        for provider in BOTH:
+            with self.subTest(provider=provider):
+                self.take_writes()
+                key = self.lost(provider)
+                self.delete(key)
+                left = model.instant(self.entry()["sent_at"])
+                for minutes, open_edits in ((0, 1), (9, 1), (10, 0)):
+                    with patch("model.now", return_value=model.utc_text(left + timedelta(minutes=minutes))):
+                        self.sync.send()
+                    self.assertEqual(len(self.edits()), open_edits, minutes)
+                self.assertEqual(len(self.fake.writes), 1)
+
+    def test_a_deleted_new_event_whose_request_was_surely_refused(self):
+        for provider in BOTH:
+            with self.subTest(provider=provider):
+                key = self.create(provider)
+                self.fake.fault(method="POST", status=429)
+                self.sync.send()
+                self.delete(key)
+                self.assertEqual(self.edits(), [])
+
+    def test_a_refused_repeat_does_not_forget_the_first_request(self):
+        for status, state in ((429, ("waiting", "provider_error", "create")), (400, ("failed", "refused", "create"))):
+            with self.subTest(status=status):
+                key = self.lost(GOOGLE)
+                self.fake.fault(method="POST", status=status)
+                self.sync.send()
+                self.assertEqual(self.edits(), [state])
+                self.delete(key)
+                self.assertEqual(len(self.edits()), 1)
+                self.press_discard()
+
+    def test_one_permission_allows_one_repeat(self):
+        self.lost(MICROSOFT)
+        self.sync.send()
+        self.press_send()
+        self.fake.fault(method="GET")
+        self.fake.fault(method="POST", status=503)
+        self.fake.fault(method="GET", status=400)
+        self.sync.send()
+        self.assertEqual(self.edits(), [("waiting", "provider_error", "create")])
+        self.sync.send()
+        self.assertEqual((self.edits(), len(self.fake.writes)), ([("failed", "unclear", "create")], 2))
+
+    def test_a_delete_before_the_repeat_leaves(self):
+        key = self.lost(GOOGLE)
+        self.take_writes()
+        self.before_recording(lambda: self.delete(key))
+        self.assertEqual((self.edits(), self.fake.writes), ([("waiting", "provider_error", "create")], []))
+
+    def test_a_repeat_has_the_same_content_as_the_first_request(self):
+        key = self.lost(GOOGLE)
+        self.change(key, title="Walk")
+        self.sync.send()
+        self.assertEqual([each["body"]["summary"] for each in self.fake.writes], ["Hike", "Hike", "Walk"])
+        self.assertEqual((self.edits(), self.titles_at(GOOGLE)), ([], ["Walk"]))
+
+    def test_only_the_user_repeats_an_unclear_create_at_microsoft(self):
+        self.create(MICROSOFT)
+        self.fake.fault(method="POST", drop=True)
+        self.fake.fault(method="GET", status=400)
+        self.sync._send_all()
+        event_id = next(iter(self.fake.providers[MICROSOFT].calendars["office"]["events"]))
+        self.fake.change_event(MICROSOFT, "office", event_id, None)
+        for _ in range(2):
+            self.sync.send()
+            self.assertEqual((self.edits(), len(self.fake.writes)), ([("failed", "unclear", "create")], 1))
+        self.press_send()
+        # A lookup that fails does not use up the user's decision.
+        self.fake.fault(method="GET", status=400)
+        self.sync._send_all()
+        self.assertEqual((self.edits()[0][0], len(self.fake.writes)), ("waiting", 1))
+        self.sync.send()
+        self.assertEqual((self.edits(), self.take_writes(), self.titles_at(MICROSOFT)), ([], [("POST", 201), ("POST", 201)], ["Hike"]))
+
+    def test_an_unclear_create_that_is_there_is_not_repeated(self):
+        self.lost(MICROSOFT)
+        self.sync.send()
+        self.assertEqual(self.edits(), [("failed", "unclear", "create")])
+        self.fake.add_event(MICROSOFT, "office", {**graph("Hike", "2026-03-12T09:00:00", "2026-03-12T10:30:00"),
+                                                  "transactionId": self.entry()["create_id"]})
+        self.press_send()
+        self.sync.send()
+        self.assertEqual((self.edits(), len(self.fake.writes)), ([], 1))
+
+    def test_an_update_that_becomes_a_delete_is_checked_as_a_delete(self):
+        for provider in BOTH:
+            with self.subTest(provider=provider):
+                event_id = self.add(provider)
+                self.sync.run()
+                key = self.key(provider, event_id)
+                self.change(key, title="Brunch")
+                self.take_writes()
+
+                def change():
+                    self.fake.change_event(provider, CALENDARS[provider][0], event_id,
+                                           {"summary" if provider == GOOGLE else "subject": "Lunch with Tim"})
+                    self.delete(key)
+                self.before_recording(change)
+                self.assertEqual(self.edits(), [("conflict", None, "delete")])
+                self.assertEqual(self.take_writes(), [("DELETE", 412)] if provider == GOOGLE else [])
+                self.press_discard()
+
+    def before_recording(self, change):
+        """Send, and make a change right before the request is noted as sent."""
+        record, todo = Store.record_sent, [change]
+
+        def late(store, *arguments):
+            if todo:
+                todo.pop()()
+            return record(store, *arguments)
+        with patch.object(Store, "record_sent", late):
+            self.sync.send()
+
+    def until(self, reached):
+        deadline = time.monotonic() + 10
+        while not reached():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+
+    def press_discard(self):
+        with self.store() as store, SendLock(self.folder) as lock:
+            store.discard(self.entry()["operation_id"], lock)
 
     def test_a_new_event_deleted_elsewhere_before_its_answer_was_seen(self):
         create = self.create(GOOGLE)

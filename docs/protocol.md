@@ -94,9 +94,9 @@ An event with an edit already shows the wanted values. A whole-series edit appea
 | `theirs` | object or null | Only for `conflict`: the version found at the provider, with `version`, `guests`, `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`, `reminders`. Null in a conflict means the event was deleted elsewhere. When `guests` is above 0, `keep_mine` and `delete_anyway` notify them, with the same exception for nothing but other `reminders`. |
 | `calendar_name`, `account_label` | text | Names to show even after the calendar or account was removed |
 
-- `waiting` is sent on its own when the account is active and online.
+- `waiting` is sent on its own when the account is active and online. A new event that was deleted while its request had no answer also stays `waiting`, until it was found and deleted, or was not found ten minutes after the request.
 - `held` belongs to an account that was removed and added again. It is sent only after `send_edits`. Saving it again or resolving its conflict does not release it.
-- `failed` was refused, or its result is unclear. It is sent again only after `send_edits` or another save. With the code `series_busy` it stays `failed` until the other edit of the series was sent or discarded.
+- `failed` was refused, or its result is unclear. It is sent again only after `send_edits` or another save. A new Microsoft event with the code `unclear` may exist already, so only `send_edits` lets it be sent once more, after another look. With the code `series_busy` it stays `failed` until the other edit of the series was sent or discarded.
 - `conflict` needs `resolve_conflict` or `discard_edit`. `choices` is `["keep_mine", "keep_theirs"]` for an update, `["delete_anyway", "keep_theirs"]` for a delete, `["create_again"]` when an event was deleted elsewhere, and empty when a whole series was.
 
 Edit codes: `refused`, `no_access`, `unclear`, `offline`, `provider_error`, `series_busy`.

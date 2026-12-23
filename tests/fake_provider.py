@@ -428,11 +428,13 @@ class Microsoft(Provider):
     def create(self, calendar_id, calendar, body, prefer):
         if not calendar["writable"]:
             raise Failure(403)
-        transaction = body.get("transactionId")
-        for item in calendar["events"].values():
-            if transaction and not item.deleted and item.data.get("transactionId") == transaction:
-                return self.show(item, prefer=prefer)
-        return self.show(self.add(calendar_id, {key: value for key, value in body.items() if key != "id"}), prefer=prefer)
+        # Measured only for the same request twice in a row, so any other change ends it.
+        last = calendar["events"].get(calendar.get("last_created"))
+        if last and not last.deleted and body.get("transactionId") and last.data.get("transactionId") == body["transactionId"]:
+            return self.show(last, prefer=prefer)
+        item = self.add(calendar_id, {key: value for key, value in body.items() if key != "id"})
+        calendar["last_created"] = item.id
+        return self.show(item, prefer=prefer)
 
     def one(self, method, calendar_id, event_id, body, headers, prefer):
         if calendar_id is None:
@@ -445,6 +447,7 @@ class Microsoft(Provider):
             return 200, self.show(item, start, data, prefer)
         if not self.calendar(calendar_id)["writable"]:
             raise Failure(403)
+        self.calendar(calendar_id).pop("last_created", None)
         if method == "DELETE":
             # An outdated If-Match is ignored here, unlike everywhere else.
             if start:

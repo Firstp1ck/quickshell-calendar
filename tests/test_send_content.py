@@ -460,6 +460,24 @@ class ContentTest(SendCase):
                 with self.store() as store:
                     self.assertEqual((self.edits(), store.find(key)["reminders"]), ([], [5]))
 
+    def test_the_reminder_of_a_series_with_the_calendar_default(self):
+        self.fake.add_calendar(GOOGLE, "home", "Home", main=True, default_reminders=[{"method": "popup", "minutes": 10}])
+        series_id = self.add_series(GOOGLE)
+        self.sync.run()
+        loaded = self.load_series(GOOGLE, series_id)
+        self.assertEqual(loaded["reminders"], [10])
+        elsewhere = {"reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 40}]}}
+        for series in (loaded, {**loaded, "reminders": None}):
+            with self.subTest(known=series["reminders"]):
+                self.fake.change_event(GOOGLE, "home", series_id, {"reminders": {"useDefault": True, "overrides": None}})
+                series["version"] = self.at_provider(GOOGLE, series_id)["etag"]
+                self.change(series["key"], series, reminders=[20])
+                self.fake.change_event(GOOGLE, "home", series_id, elsewhere)
+                self.sync.send()
+                self.assertEqual((self.edits()[0][0], self.entry()["theirs"]["reminders"]), ("conflict", [40]))
+                with self.store() as store:
+                    store.resolve(self.entry()["operation_id"], "keep_theirs", self.entry()["theirs"]["version"])
+
     def test_a_default_reminder_is_no_conflict(self):
         self.fake.add_calendar(GOOGLE, "home", "Home", main=True, default_reminders=[{"method": "popup", "minutes": 10}])
         key = self.opened(GOOGLE)
@@ -483,22 +501,4 @@ class ContentTest(SendCase):
 
 
 if __name__ == "__main__":
-    def test_the_reminder_of_a_series_with_the_calendar_default(self):
-        self.fake.add_calendar(GOOGLE, "home", "Home", main=True, default_reminders=[{"method": "popup", "minutes": 10}])
-        series_id = self.add_series(GOOGLE)
-        self.sync.run()
-        loaded = self.load_series(GOOGLE, series_id)
-        self.assertEqual(loaded["reminders"], [10])
-        elsewhere = {"reminders": {"useDefault": False, "overrides": [{"method": "popup", "minutes": 40}]}}
-        for series in (loaded, {**loaded, "reminders": None}):
-            with self.subTest(known=series["reminders"]):
-                self.fake.change_event(GOOGLE, "home", series_id, {"reminders": {"useDefault": True, "overrides": None}})
-                series["version"] = self.at_provider(GOOGLE, series_id)["etag"]
-                self.change(series["key"], series, reminders=[20])
-                self.fake.change_event(GOOGLE, "home", series_id, elsewhere)
-                self.sync.send()
-                self.assertEqual((self.edits()[0][0], self.entry()["theirs"]["reminders"]), ("conflict", [40]))
-                with self.store() as store:
-                    store.resolve(self.entry()["operation_id"], "keep_theirs", self.entry()["theirs"]["version"])
-
     unittest.main()

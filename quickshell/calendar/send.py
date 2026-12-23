@@ -39,7 +39,7 @@ class Sender:
             return None
         try:
             if entry["sent"] is not None:
-                entry = self._check(entry)
+                entry = self._check(entry, entry["send_again"])
             for _ in range(2):
                 if entry:
                     entry = self._attempt(entry)
@@ -79,10 +79,19 @@ class Sender:
             found = self._find(entry)
             if found is None or not self._unchanged(entry, self._with_reminders(entry, found)):
                 return self._changed(entry, found)
-        entry = self.store.record_sent(operation_id, self.lock)
+        checked, entry = entry, self.store.record_sent(operation_id, self.lock, entry)
         if entry is None:
             # The account became inactive since the claim.
             self.store.try_later(operation_id, self.lock, None, None)
+            return None
+        if entry["then_delete"]:
+            # The user deleted the new event before it was sent once more.
+            raise ProviderError("provider_error")
+        if entry["operation"] != checked["operation"]:
+            return entry
+        repeated = checked["sent"] is not None
+        if base and model.protection(base, entry["sent"]):
+            self._changed(entry, base)
             return None
         try:
             if entry["operation"] == "create":
@@ -93,22 +102,24 @@ class Sender:
             else:
                 event = self.provider.delete(place, entry["provider_event_id"], entry["base_version"], base["guests"])
         except (Stopped, Replaced):
-            self.store.not_applied(operation_id, self.lock)
+            if not repeated:
+                self.store.not_applied(operation_id, self.lock)
             raise
         except ProviderError as error:
             # Ask at once what became of it. A request that arrives later still finds the ID or version used up.
             if not not_applied(error) or error.status in (404, 409, 410, 412):
-                return self._check(entry)
-            return self._refused(entry, error)
+                return self._check(entry, True)
+            return self._refused(entry, error, repeated)
         self._finish(entry, event)
         return None
 
-    def _refused(self, entry, error):
-        """The provider answered that nothing was changed."""
+    def _refused(self, entry, error, repeated):
+        """The provider answered that nothing was changed. That says nothing about an earlier request."""
         if error.code in TEMPORARY:
-            self.store.not_applied(entry["operation_id"], self.lock)
+            if not repeated:
+                self.store.not_applied(entry["operation_id"], self.lock)
             raise error
-        self.store.fail(entry["operation_id"], self.lock, error.code, MESSAGES[error.code])
+        self.store.fail(entry["operation_id"], self.lock, error.code, MESSAGES[error.code], unclear=repeated)
         return None
 
     def _finish(self, entry, event):
@@ -120,24 +131,32 @@ class Sender:
                 pass
         self.store.finish(entry["operation_id"], self.lock, event)
 
-    def _check(self, entry):
+    def _check(self, entry, may_repeat):
         """Compare the entry with what the provider has now, after a request without a clear answer or with an old version.
 
+        `may_repeat` says whether a create that is not found may be sent again at a provider that could then make a
+        second event. That is right after the request, or when the user wants it.
         Return the entry when it has to be sent (again), or None when it is settled.
         """
         operation_id = entry["operation_id"]
         if entry["operation"] == "create":
+            asked_at = model.now()
             try:
                 found = self.provider.created(entry["provider_calendar_id"], entry["create_id"], entry["sent"])
             except ProviderError as error:
                 if error.code != "deleted" or not entry["then_delete"]:
                     raise
                 # It was deleted elsewhere, which is what the user wants by now.
-                found = None
-            if found is None:
                 return self.store.not_applied(operation_id, self.lock)
-            self._finish(entry, found)
-            return None
+            if found:
+                self._finish(entry, found)
+                return None
+            entry = self.store.not_found(operation_id, self.lock, asked_at)
+            if entry and entry["then_delete"]:
+                raise ProviderError("provider_error")
+            if entry and not (may_repeat or self.provider.creates_once):
+                raise ProviderError("unclear")
+            return entry
         found = self._find(entry)
         if found is None:
             return self._changed(entry, None)

@@ -17,6 +17,8 @@ WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", 
 class Microsoft:
     # Graph ignores If-Match on a delete, so the sender has to compare the event right before it.
     checks_before_delete = True
+    # A transactionId is only compared for a while, and not with deleted events.
+    creates_once = False
 
     def __init__(self, transport):
         self.transport = transport

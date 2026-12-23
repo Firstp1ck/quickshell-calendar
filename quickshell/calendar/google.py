@@ -16,6 +16,8 @@ BLOCKS = ("div", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "tab
 
 class Google:
     checks_before_delete = False
+    # A new event has an ID of our own, so a second request cannot make a second event.
+    creates_once = True
 
     def __init__(self, transport):
         self.transport = transport

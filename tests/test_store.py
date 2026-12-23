@@ -770,6 +770,30 @@ class OutboxTest(StoreCase):
         self.assertEqual(self.store.not_applied(operation(1), lock, event(version="5"))["base_version"], "5")
         self.assertEqual(self.store.record_sent(operation(1), lock)["sent"], {"title": "Brunch"})
 
+    def test_nothing_is_recorded_for_an_entry_that_became_a_delete(self):
+        self.update(operation(1), self.find(), {"title": "Brunch"})
+        lock = self.lock()
+        checked = self.store.claim(operation(1), lock)
+        self.delete(operation(2), self.find())
+        now = self.store.record_sent(operation(1), lock, checked)
+        self.assertEqual((now["operation"], now["sent"], now["sent_at"]), ("delete", None, None))
+        self.assertEqual(self.store.record_sent(operation(1), lock, now)["sent"], {})
+
+    def test_a_save_does_not_allow_an_unclear_create_to_be_repeated(self):
+        self.store.queue_create(operation(1), HOME, wanted())
+        self.send()
+        self.settle("fail", operation(1), "unclear", "Unknown.", unclear=True)
+        self.update(operation(2), self.store.find(operation(1)), {"title": "Walk"})
+        self.assertEqual((self.entry()["state"], self.entry()["send_again"]), ("waiting", 0))
+        self.settle_unclear_again()
+        self.store.allow_send([operation(1)])
+        self.assertEqual((self.entry()["state"], self.entry()["send_again"]), ("waiting", 1))
+
+    def settle_unclear_again(self):
+        with SendLock(self.folder) as lock:
+            self.store.claim(operation(1), lock)
+            self.store.fail(operation(1), lock, "unclear", "Unknown.", unclear=True)
+
     def test_only_the_holder_of_the_send_lock_settles_a_claim(self):
         self.update(operation(1), self.find(), {"title": "Brunch"})
         with SendLock(self.folder) as old:
