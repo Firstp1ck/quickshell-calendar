@@ -52,9 +52,13 @@ Item {
         function test_buttons_ask_the_owner() {
             open("Dinner with Lea")
             mouseClick(part("edit-button"))
-            mouseClick(part("delete"))
             mouseClick(part("browser"))
-            compare([edits.count, deletes.count, links.count], [1, 1, 1])
+            mouseClick(part("delete"))
+            compare([edits.count, deletes.count, links.count], [1, 0, 1])
+            compare(part("question").text, "Delete this event? 2 guests will be notified.")
+            tryVerify(() => part("answer-").activeFocus)
+            mouseClick(part("answer-delete-date"))
+            compare([deletes.count, deletes.signalArguments[0][1], view.asking], [1, false, ""])
             compare(edits.signalArguments[0][0].key, view.event.key)
         }
         function test_view_only_shows_the_reason() {

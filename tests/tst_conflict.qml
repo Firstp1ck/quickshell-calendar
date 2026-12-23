@@ -1,0 +1,207 @@
+import QtQuick
+import QtTest
+import "../quickshell/calendar"
+
+Item {
+    width: 860
+    height: 640
+    App {
+        id: app
+        anchors.fill: parent
+        active: false
+        clock: () => new Date(2026, 2, 10, 10, 20)
+        onRequest: message => checks.sent.push(message)
+    }
+
+    TestCase {
+        id: checks
+        name: "Conflict"
+        when: windowShown
+        property var sent: []
+        property var fixtures: ({})
+
+        function initTestCase() {
+            for (const name of ["hello", "range", "accounts", "calendars", "load_series", "resolve_conflict",
+                                "resolve_conflict_create_again", "discard_edit", "send_edits", "delete_event"]) {
+                const request = new XMLHttpRequest()
+                request.open("GET", Qt.resolvedUrl("fixtures/protocol/" + name + ".json"), false)
+                request.send()
+                verify(request.responseText, "Set QML_XHR_ALLOW_FILE_READ=1")
+                fixtures[name] = JSON.parse(request.responseText)
+            }
+        }
+        function init() {
+            app.disconnected()
+            app.page = "calendar"
+            app.show("month")
+            app.pick("2026-03-10")
+            wait(5)
+            sent = []
+            app.connected()
+            for (const name of ["hello", "calendars", "accounts", "range"]) answer(name)
+        }
+        function asked(name) { return sent.filter(message => message.request === name) }
+        function answer(name, changes) {
+            if (name === "range") wait(1)
+            const request = asked(name).pop()
+            verify(request, "no request " + name)
+            const more = name === "range" ? {start: request.start, end: request.end, generation: request.generation} : {}
+            app.receive(Object.assign({}, fixtures[name].reply, {reply: request.id}, more, changes))
+        }
+        function part(name) { return findChild(app, name) }
+        function find(title) { return app.events.find(event => event.title === title) }
+        function shown(name) { return !!part(name)?.visible }
+        // Read the days again, with another state of one event.
+        function change(title, change) {
+            const events = JSON.parse(JSON.stringify(app.events))
+            change(events.find(each => each.title === title))
+            app.receive({event: "changed", what: ["events"]})
+            answer("range", {events: events})
+        }
+        function open(title) {
+            app.openEvent(find(title))
+            wait(20)
+        }
+        function click(name) {
+            wait(20)
+            verify(shown(name), name)
+            mouseClick(part(name))
+        }
+        function same(request, name) {
+            const wanted = fixtures[name].request
+            for (const field in wanted) if (!["id", "request", "new_operation_id"].includes(field)) compare(request[field], wanted[field], field)
+        }
+
+        function test_both_versions_with_marks() {
+            open("Workshop with Bern")
+            compare([part("mine-title").text, part("theirs-title").text], ["Workshop with Bern", "Workshop day"])
+            compare([part("mine-where").text, part("theirs-where").text], ["Room 7", "Room 6"])
+            const marked = ["title", "when", "where", "reminder"].filter(name => part("version-" + name).marked)
+            compare(marked, ["title", "where"])
+            compare(part("mine-title").textFormat, Text.PlainText)
+            verify(!part("version-notes") && !shown("fact-where") && !shown("edit-button") && !shown("discard"))
+        }
+        function test_only_own_changes_are_yours() {
+            change("Workshop with Bern", event => {
+                event.edit.changed = ["title"]
+                event.edit.theirs.start_time = "12:00"
+            })
+            open("Workshop with Bern")
+            // Keep mine would send the title only.
+            compare([part("mine-where").text, part("version-where").marked], ["Room 6", false])
+            verify(part("mine-when").text.includes("12:00") && !part("version-when").marked)
+            change("Workshop with Bern", event => event.edit.changed = ["title", "times", "reminders"])
+            wait(20)
+            verify(part("mine-when").text.includes("10:00") && part("version-when").marked)
+        }
+        function test_keep_mine() {
+            open("Workshop with Bern")
+            click("choice-keep_mine")
+            same(asked("resolve_conflict")[0], "resolve_conflict")
+            compare(asked("resolve_conflict")[0].new_operation_id, null)
+            answer("resolve_conflict")
+            change("Workshop with Bern", event => Object.assign(event.edit, {state: "waiting", theirs: null, choices: []}))
+            compare(app.page, "event")
+            verify(!part("version-title") && shown("fact-where") && !shown("choice-keep_mine"))
+        }
+        function test_changed_again_shows_the_next_version() {
+            open("Workshop with Bern")
+            click("choice-keep_theirs")
+            compare(asked("resolve_conflict")[0].choice, "keep_theirs")
+            answer("resolve_conflict", {ok: false, code: "changed_again", message: "The event changed again."})
+            compare(app.notices[0].text, "The event changed again.")
+            change("Workshop with Bern", event => Object.assign(event.edit.theirs, {version: "3", title: "Workshop week"}))
+            wait(20)
+            compare(part("theirs-title").text, "Workshop week")
+            click("choice-keep_theirs")
+            compare(asked("resolve_conflict")[1].shown_version, "3")
+        }
+        function test_deleted_elsewhere() {
+            open("Safety training, part 1")
+            verify(shown("discard") && !shown("choice-keep_mine") && !part("version-title"))
+            click("choice-create_again")
+            const request = asked("resolve_conflict")[0]
+            same(request, "resolve_conflict_create_again")
+            verify(/^[0-9a-f]{32}$/.test(request.new_operation_id) && request.new_operation_id !== request.operation_id)
+        }
+        function test_series_deleted_elsewhere_can_only_be_discarded() {
+            change("Safety training, part 1", event => event.edit.choices = [])
+            open("Safety training, part 1")
+            verify(shown("discard") && !shown("choice-create_again"))
+        }
+        function test_delete_against_a_change() {
+            change("Workshop with Bern", event => Object.assign(event.edit, {operation: "delete", changed: [], choices: ["delete_anyway", "keep_theirs"]}))
+            open("Workshop with Bern")
+            compare(part("mine-where").text, "Room 7")
+            verify(part("version-where").marked)
+            click("choice-delete_anyway")
+            compare(asked("resolve_conflict")[0].choice, "delete_anyway")
+        }
+        function test_discard_asks_first() {
+            open("Budget 2027")
+            click("discard")
+            compare(asked("discard_edit").length, 0)
+            keyClick(Qt.Key_Escape)
+            compare([app.page, part("event").asking], ["event", ""])
+            click("discard")
+            click("answer-discard")
+            same(asked("discard_edit")[0], "discard_edit")
+        }
+        function test_send_data() {
+            return [
+                {tag: "held", edit: {state: "held"}, send: true, discard: true},
+                {tag: "failed", edit: {state: "failed", code: "unclear", message: "Unclear."}, send: true, discard: true},
+                {tag: "series busy", edit: {state: "failed", code: "series_busy", message: "Busy."}, send: false, discard: true},
+                {tag: "waiting", edit: {state: "waiting"}, send: false, discard: true},
+                {tag: "sending", edit: {state: "sending"}, send: false, discard: false}
+            ]
+        }
+        function test_send(data) {
+            change("Handover", event => Object.assign(event.edit, data.edit))
+            open("Handover")
+            compare([shown("send"), shown("discard")], [data.send, data.discard])
+            if (!data.send) return
+            click("send")
+            same(asked("send_edits")[0], "send_edits")
+        }
+        function test_page_follows_a_new_event_after_sending() {
+            open("Handover")
+            change("Handover", event => Object.assign(event, {key: "sent", version: "1", edit: null}))
+            compare([app.page, app.opened.key], ["event", "sent"])
+            open("Pottery course")
+            app.receive({event: "changed", what: ["events"]})
+            answer("range", {events: app.events.filter(event => event.title !== "Pottery course")})
+            compare([app.page, app.notices.length], ["calendar", 0])
+        }
+        function test_delete_is_confirmed() {
+            open("Pick up parcel")
+            click("delete")
+            compare(asked("delete_event").length, 0)
+            click("answer-delete-date")
+            const request = asked("delete_event")[0]
+            for (const name of ["key", "scope"]) compare(request[name], fixtures.delete_event.request[name])
+            compare(request.seen, find("Pick up parcel"))
+            answer("delete_event")
+            compare(app.page, "calendar")
+        }
+        function test_delete_of_a_whole_series_is_loaded_and_confirmed() {
+            open("Team meeting")
+            click("delete")
+            click("answer-load-delete")
+            compare(asked("delete_event").length, 0)
+            answer("load_series")
+            compare(part("question").text, "Delete every date of this series? 6 guests will be notified.")
+            click("answer-delete-series")
+            const request = asked("delete_event")[0]
+            compare([request.scope, request.key], ["series", fixtures.load_series.reply.series.key])
+            compare(request.seen, fixtures.load_series.reply.series)
+        }
+        function test_loading_ends_with_the_helper() {
+            open("Team meeting")
+            click("delete")
+            click("answer-load-delete")
+            app.disconnected()
+            compare(part("event").asking, "")
+        }
+    }
+}

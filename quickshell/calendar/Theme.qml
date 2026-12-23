@@ -22,6 +22,8 @@ QtObject {
     readonly property int heading: 17
     readonly property int tiny: 11
     readonly property int control: 32
+    readonly property int field: 34 // a text field or a list to pick from
+    readonly property int label: 80 // the names in front of facts and fields
     readonly property int strip: 24 // the status line and the row of weekday names
     readonly property int gap: 10
     readonly property size window: Qt.size(860, 640)

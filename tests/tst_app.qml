@@ -23,8 +23,6 @@ Item {
         property var sent: []
         property var fixtures: ({})
         SignalSpy { id: dismissed; target: app; signalName: "dismiss" }
-        SignalSpy { id: added; target: app; signalName: "addRequested" }
-        SignalSpy { id: deleted; target: app; signalName: "deleteRequested" }
         SignalSpy { id: accountsPage; target: app; signalName: "accountsRequested" }
 
         function initTestCase() {
@@ -52,7 +50,7 @@ Item {
             answer("range")
             app.focusPage()
             sent = []
-            for (const spy of [dismissed, added, deleted, accountsPage]) spy.clear()
+            for (const spy of [dismissed, accountsPage]) spy.clear()
         }
         function asked(name) { return sent.filter(message => message.request === name) }
         // Answer the newest request of this name with its fixture.
@@ -198,7 +196,9 @@ Item {
                 tryVerify(() => part(view === "month" ? "month" : "time").activeFocus)
             }
             keyClick(Qt.Key_N)
-            compare(added.signalArguments[0][0], "2026-03-10")
+            compare(app.page, "editor")
+            keyClick(Qt.Key_Escape)
+            compare(app.page, "calendar")
         }
         function test_another_view_starts_at_the_day() {
             keyClick(Qt.Key_W)
@@ -230,7 +230,7 @@ Item {
         function test_letters_are_text_while_typing() {
             typed.forceActiveFocus()
             for (const key of [Qt.Key_D, Qt.Key_W, Qt.Key_N, Qt.Key_Delete]) keyClick(key)
-            compare([app.view, added.count, typed.text], ["month", 0, "dwn"])
+            compare([app.view, app.page, typed.text], ["month", "calendar", "dwn"])
             typed.clear()
         }
         function test_header_steps() {
@@ -278,13 +278,13 @@ Item {
         }
         function test_delete_key() {
             keyClick(Qt.Key_Delete)
-            compare(deleted.count, 0)
+            compare(app.page, "calendar")
             app.openEvent(find("Interview"))
             keyClick(Qt.Key_Delete)
-            compare(deleted.count, 0)
+            compare(part("event").asking, "")
             app.openEvent(find("Birthday Tim"))
             keyClick(Qt.Key_Delete)
-            compare(deleted.signalArguments[0][0].title, "Birthday Tim")
+            compare([part("event").asking, asked("delete_event").length], ["delete", 0])
         }
         function test_open_event_follows_changes() {
             app.openEvent(find("Birthday Tim"))

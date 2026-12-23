@@ -4,18 +4,57 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import "words.js" as Words
 
-// One event, read-only.
+// One event, read-only, with the choices for its open edit.
 FocusScope {
     id: view
     readonly property Theme theme: Theme {}
     property var event: null
     property string calendarName
     property string accountLabel
+    // The question at the bottom: "edit", "delete", "discard", "loading" or "delete-series".
+    property string asking: ""
+    property var series: null // the loaded series that "delete-series" is about
     signal editRequested(var event)
-    signal deleteRequested(var event)
+    signal deleteRequested(var event, bool whole) // confirmed; `event` is the series when `whole`
+    signal seriesRequested(var event, string purpose) // "edit" or "delete"
+    signal loadingCancelled()
+    signal sendRequested(var event)
+    signal discardRequested(var event)
+    signal choiceMade(var event, string choice)
     signal linkRequested(var event)
 
-    onEventChanged: if (!event) body.contentY = 0
+    readonly property var edit: event?.edit ?? null
+    readonly property bool comparing: edit?.state === "conflict" && !!edit.theirs
+    readonly property var questions: ({
+        "edit": {text: "Change this date or the whole series?", answers: [["", "Cancel"], ["edit-series", "Whole series"], ["edit-date", "This date"]]},
+        "delete": event && Words.hasDates(event)
+            ? {text: "Delete this date or the whole series? " + Words.guestText(event), answers: [["", "Cancel"], ["load-delete", "Whole series"], ["delete-date", "This date"]]}
+            : {text: "Delete this event? " + (event ? Words.guestText(event) : ""), answers: [["", "Cancel"], ["delete-date", "Delete"]]},
+        "delete-series": {text: "Delete every date of this series? " + (series ? Words.guestText(series) : ""),
+            answers: [["", "Cancel"], ["delete-series", "Delete series"]]},
+        "discard": {text: edit?.operation === "create" ? "Throw this new event away?" : "Throw this change away?",
+            answers: [["", "Cancel"], ["discard", "Discard"]]},
+        "loading": {text: "Loading the series…", answers: [["", "Cancel"]]}
+    })
+    onEventChanged: if (!event) {
+        body.contentY = 0
+        asking = ""
+    }
+    function askEdit() {
+        if (Words.hasDates(event)) asking = "edit"
+        else editRequested(event)
+    }
+    function answer(value) {
+        if (asking === "loading") loadingCancelled()
+        asking = ""
+        body.forceActiveFocus()
+        if (value === "edit-date") editRequested(event)
+        else if (value === "edit-series") seriesRequested(event, "edit")
+        else if (value === "load-delete") seriesRequested(event, "delete")
+        else if (value === "delete-date") deleteRequested(event, false)
+        else if (value === "delete-series") deleteRequested(series, true)
+        else if (value === "discard") discardRequested(event)
+    }
     function scroll(by) {
         body.contentY = Math.max(0, Math.min(body.contentHeight - body.height, body.contentY + by * theme.hour))
     }
@@ -46,14 +85,16 @@ FocusScope {
         property string symbol
         property string text
         property color tone: view.theme.muted
+        default property alias content: buttons.data
         visible: !!text
         Layout.fillWidth: true
-        implicitHeight: remarkText.implicitHeight + 16
+        implicitHeight: Math.max(remarkText.implicitHeight, buttons.visible ? buttons.implicitHeight : 0) + 16
         radius: view.theme.unit
         color: "transparent"
         border.color: Qt.alpha(tone, 0.5)
         LabelText {
             x: 10
+            anchors.verticalCenter: buttons.implicitWidth ? parent.verticalCenter : undefined
             y: 8
             text: remark.symbol
             color: remark.tone
@@ -61,11 +102,18 @@ FocusScope {
         LabelText {
             id: remarkText
             x: 34
-            y: 8
-            width: parent.width - x - 10
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - x - 10 - (buttons.implicitWidth ? buttons.implicitWidth + view.theme.gap : 0)
             text: remark.text
             wrapMode: Text.Wrap
             font.pixelSize: view.theme.button
+        }
+        Row {
+            id: buttons
+            anchors.right: parent.right
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: view.theme.unit
         }
     }
 
@@ -73,14 +121,15 @@ FocusScope {
         id: body
         objectName: "body"
         anchors.top: parent.top
-        anchors.bottom: actions.top
+        anchors.bottom: footer.top
         anchors.bottomMargin: view.theme.unit
-        width: parent.width
+        // The scroll bar takes the margin of the window.
+        width: parent.width + view.theme.inset
         contentHeight: facts.implicitHeight
         boundsBehavior: Flickable.StopAtBounds
         clip: true
         focus: true
-        activeFocusOnTab: contentHeight > height
+        activeFocusOnTab: true
         Accessible.role: Accessible.StaticText
         Accessible.focusable: true
         Accessible.name: view.event ? Words.spoken(view.event) : ""
@@ -88,7 +137,7 @@ FocusScope {
 
         ColumnLayout {
             id: facts
-            width: body.width - view.theme.inset
+            width: view.width
             spacing: 12
             RowLayout {
                 Layout.fillWidth: true
@@ -125,18 +174,48 @@ FocusScope {
                 text: [Words.editText(view.event?.edit), view.event?.edit?.message].filter(Boolean).join(". ")
                 tone: view.event?.edit?.state === "failed" ? view.theme.error
                     : view.event?.edit?.state === "conflict" ? view.theme.warning : view.theme.primary
+                // The answers to a conflict stand below both versions.
+                ActionButton {
+                    objectName: "discard"
+                    visible: !!view.edit && view.edit.state !== "sending" && !view.edit.choices.includes("keep_theirs")
+                    implicitHeight: view.theme.strip
+                    outlined: true
+                    text: "Discard"
+                    onClicked: view.asking = "discard"
+                }
+                ActionButton {
+                    objectName: "send"
+                    // Another open edit of the series has to go first.
+                    visible: ["held", "failed"].includes(view.edit?.state) && view.edit.code !== "series_busy"
+                    implicitHeight: view.theme.strip
+                    outlined: true
+                    selected: true
+                    text: "Send"
+                    onClicked: view.sendRequested(view.event)
+                }
             }
             Remark {
                 objectName: "viewOnly"
                 symbol: "\uf023"
                 text: view.event?.view_only?.message ?? ""
             }
-            Fact { name: "Where"; value: view.event?.location ?? "" }
+            Loader {
+                objectName: "versions"
+                active: view.comparing
+                visible: active
+                Layout.fillWidth: true
+                sourceComponent: Versions { event: view.event }
+            }
+            Fact { name: "Where"; value: view.comparing ? "" : view.event?.location ?? "" }
             Fact { name: "Repeats"; value: view.event ? Words.repeatText(view.event) : "" }
             Fact { name: "Calendar"; value: [view.calendarName, view.accountLabel].filter(Boolean).join("  /  ") }
             Fact { name: "From"; value: view.event?.organizer ?? "" }
             Fact { name: "Guests"; value: view.event?.guests ? Words.count(view.event.guests, "person invited", "people invited") : "" }
-            Fact { name: "Notes"; value: view.event?.notes ?? "" }
+            Fact {
+                name: "Reminder"
+                value: !view.comparing && view.event?.reminders?.length ? Words.reminderText(view.event.reminders, view.event.all_day) : ""
+            }
+            Fact { name: "Notes"; value: view.comparing ? "" : view.event?.notes ?? "" }
             Remark {
                 objectName: "notesViewOnly"
                 symbol: "\uf023"
@@ -144,9 +223,24 @@ FocusScope {
             }
         }
     }
+    Item {
+        id: footer
+        anchors.bottom: parent.bottom
+        width: parent.width
+        height: question.visible ? Math.max(question.implicitHeight, view.theme.control) : actions.implicitHeight
+        Question {
+            id: question
+            readonly property var content: view.questions[view.asking] ?? null
+            anchors.fill: parent
+            text: content?.text ?? ""
+            answers: (content?.answers ?? []).map(each => ({value: each[0], text: each[1]}))
+            onAnswered: value => view.answer(value)
+        }
+    }
     RowLayout {
         id: actions
         readonly property bool changeable: !!view.event && Words.canChange(view.event)
+        visible: !view.asking
         anchors.bottom: parent.bottom
         width: parent.width
         spacing: view.theme.unit
@@ -158,12 +252,22 @@ FocusScope {
             onClicked: view.linkRequested(view.event)
         }
         Item { Layout.fillWidth: true }
+        Repeater {
+            model: view.edit?.state === "conflict" ? view.edit.choices : []
+            ActionButton {
+                required property string modelData
+                objectName: "choice-" + modelData
+                outlined: true
+                text: ({keep_mine: "Keep mine", keep_theirs: "Keep theirs", delete_anyway: "Delete anyway", create_again: "Create again"})[modelData]
+                onClicked: view.choiceMade(view.event, modelData)
+            }
+        }
         ActionButton {
             objectName: "delete"
             visible: actions.changeable
             outlined: true
             text: "Delete"
-            onClicked: view.deleteRequested(view.event)
+            onClicked: view.asking = "delete"
         }
         ActionButton {
             objectName: "edit-button"
@@ -171,7 +275,7 @@ FocusScope {
             outlined: true
             selected: true
             text: "Edit"
-            onClicked: view.editRequested(view.event)
+            onClicked: view.askEdit()
         }
     }
 }

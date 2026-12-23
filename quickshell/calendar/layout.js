@@ -39,6 +39,16 @@ function minutes(time) {
     return Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
 }
 
+// The local moment `count` minutes later, as {day, time}. Clock changes do not count.
+function addMinutes(day, time, count) {
+    const moment = new Date(Date.parse(day + "T" + time + ":00Z") + count * 60000).toISOString()
+    return {day: moment.slice(0, 10), time: moment.slice(11, 16)}
+}
+
+function minutesBetween(day, time, laterDay, laterTime) {
+    return (Date.parse(laterDay + "T" + laterTime + ":00Z") - Date.parse(day + "T" + time + ":00Z")) / 60000
+}
+
 // The last day an event is drawn on. An event ending at midnight does not touch the next day.
 function lastDay(event) {
     if (event.all_day || event.end_time !== "00:00" || event.end_date <= event.start_date) return event.end_date

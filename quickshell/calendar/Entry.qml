@@ -5,7 +5,7 @@ TextField {
     id: field
     readonly property Theme theme: Theme {}
     property bool invalid: false
-    implicitHeight: 34
+    implicitHeight: theme.field
     leftPadding: 10
     color: enabled ? theme.ink : theme.disabled
     font.family: theme.face

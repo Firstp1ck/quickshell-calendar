@@ -49,15 +49,93 @@ function eventTime(event) {
     return longDate(event.start_date) + ", " + event.start_time + " – " + longDate(event.end_date) + ", " + event.end_time
 }
 
+// How a day looks in a text field: the locale's short date, always with numbers and a full year.
+function dayFormat() {
+    return Qt.locale().dateFormat(1).replace(/d+/, "dd").replace(/M+/, "MM").replace(/y+/, "yyyy")
+}
+
+function dayText(day) {
+    return dateText(day, dayFormat())
+}
+
+// The day a user typed, also without a year or as 2026-03-10. Other text comes back as it is, and the helper refuses it.
+function readDay(text, today) {
+    const typed = text.trim()
+    if (/^\d{4}-\d\d-\d\d$/.test(typed)) return typed
+    const numbers = typed.match(/\d+/g) ?? []
+    let order = dayFormat().match(/d+|M+|y+/g).map(part => part[0])
+    if (numbers.length === 2) order = order.filter(part => part !== "y")
+    if (numbers.length !== order.length) return typed
+    const value = part => numbers[order.indexOf(part)]
+    const year = numbers.length === 2 ? today.slice(0, 4) : value("y").length < 3 ? String(2000 + Number(value("y"))) : value("y")
+    const day = year + "-" + value("M").padStart(2, "0") + "-" + value("d").padStart(2, "0")
+    return isDay(day) ? day : typed
+}
+
+function isDay(text) {
+    return /^\d{4}-\d\d-\d\d$/.test(text) && new Date(text + "T00:00:00Z").toJSON()?.slice(0, 10) === text
+}
+
+// The time a user typed, also as 9, 930 or 9.30. Other text comes back as it is.
+function readTime(text) {
+    const typed = text.trim()
+    const parts = typed.match(/^(\d{1,2})[:.]?(\d\d)?$/)
+    if (!parts) return typed
+    const time = parts[1].padStart(2, "0") + ":" + (parts[2] ?? "00")
+    return isTime(time) ? time : typed
+}
+
+function isTime(text) {
+    return /^([01]\d|2[0-3]):[0-5]\d$/.test(text)
+}
+
+const REPEATS = {day: "Every day", week: "Every week", month: "Every month", year: "Every year"}
+// The reminders the editor offers, in minutes before the start.
+const REMINDERS = [0, 5, 10, 15, 30, 60, 120, 1440]
+
+function reminderText(reminders, allDay) {
+    if (!reminders) return "Calendar default"
+    if (!reminders.length) return "None"
+    const texts = reminders.map(minutes => oneReminder(minutes, allDay))
+    // "10 minutes, 1 hour before"
+    if (texts.every(text => text.endsWith(" before"))) return texts.map(text => text.slice(0, -7)).join(", ") + " before"
+    return texts.join(", ")
+}
+
+function oneReminder(minutes, allDay) {
+    if (allDay && !REMINDERS.includes(minutes)) {
+        // An all-day event starts at midnight, so a clock time says more than hours.
+        const days = Math.ceil(minutes / 1440)
+        const left = days * 1440 - minutes
+        const clock = readTime(Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"))
+        return (days > 0 ? count(days, "day", "days") + " before" : days < 0 ? count(-days, "day", "days") + " later" : "On the day") + " at " + clock
+    }
+    if (!minutes) return "At start"
+    const size = Math.abs(minutes)
+    const length = size % 1440 === 0 ? count(size / 1440, "day", "days")
+        : size % 60 === 0 ? count(size / 60, "hour", "hours") : count(size, "minute", "minutes")
+    return length + (minutes > 0 ? " before" : " after the start")
+}
+
+// The user is asked whether one date or the whole series is meant. A new series is still one event.
+function hasDates(event) {
+    return event.series && event.edit?.operation !== "create"
+}
+
+function guestText(event) {
+    return event.guests ? count(event.guests, "guest", "guests") + " will be notified." : ""
+}
+
 function repeatText(event) {
     if (!event.series) return ""
     if (!event.repeat) return "Part of a series"
-    return "Every " + event.repeat.every + (event.repeat.until ? " until " + plainDate(event.repeat.until) : "")
+    return REPEATS[event.repeat.every] + (event.repeat.until ? " until " + plainDate(event.repeat.until) : "")
 }
 
 function editText(edit) {
     if (!edit) return ""
-    if (edit.state === "conflict") return edit.theirs ? EDITS.conflict.text : "Deleted elsewhere"
+    if (edit.state === "conflict") return !edit.theirs ? "Deleted elsewhere"
+        : edit.operation === "delete" ? "Changed elsewhere, so it was not deleted" : EDITS.conflict.text
     const text = EDITS[edit.state].text
     return text.replace("Change", {create: "New event", update: "Change", delete: "Deletion"}[edit.operation])
 }

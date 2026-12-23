@@ -24,6 +24,7 @@ FocusScope {
     readonly property var focusedEvent: activeFocus && focusedKey ? events.find(event => event.key === focusedKey) ?? null : null
     signal dayPicked(string day)
     signal dayOpened(string day)
+    signal slotPicked(string day, string time) // an empty place; `time` is empty in the all-day row
     signal eventOpened(var event)
 
     onEventsChanged: Qt.callLater(view.restoreFocus)
@@ -142,6 +143,17 @@ FocusScope {
         boundsBehavior: Flickable.StopAtBounds
         clip: true
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        MouseArea {
+            objectName: "all-day-row"
+            width: view.columnWidth * view.dayCount
+            height: allDayRow.contentHeight
+            onClicked: mouse => {
+                const day = view.days[Math.floor(mouse.x / view.columnWidth)]
+                hours.forceActiveFocus()
+                view.dayPicked(day)
+                view.slotPicked(day, "")
+            }
+        }
         LabelText {
             objectName: "empty"
             visible: view.empty && view.complete
@@ -203,11 +215,12 @@ FocusScope {
         Rectangle { width: 1; height: parent.height; color: view.theme.grid }
         MouseArea {
             anchors.fill: parent
-            onClicked: {
+            onClicked: mouse => {
                 hours.forceActiveFocus()
                 view.dayPicked(column.modelData)
+                const half = Math.floor(mouse.y / view.theme.hour * 2)
+                view.slotPicked(column.modelData, String(Math.floor(half / 2)).padStart(2, "0") + (half % 2 ? ":30" : ":00"))
             }
-            onDoubleClicked: if (view.dayCount > 1) view.dayOpened(column.modelData)
         }
         Repeater {
             id: timed
