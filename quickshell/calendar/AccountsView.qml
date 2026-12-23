@@ -17,12 +17,16 @@ FocusScope {
     property string defaultCalendar
     property var settingProblems: ({})
     property bool installed: true
+    property bool installing: false
+    property bool justInstalled: false
+    property string installProblem
     property string goaProblem
     property string addProblem
     property bool syncing: false
     property string today
     property string asking: "" // the operation ID of the edit that may be discarded
     signal accountsRequested()
+    signal installRequested()
     signal accountSwitched(string account, bool on)
     signal calendarSwitched(string calendar, bool on)
     signal settingChanged(string name, var value)
@@ -82,6 +86,37 @@ FocusScope {
         color: view.theme.error
         Accessible.role: Accessible.AlertMessage
         Accessible.name: text
+    }
+    component Installation: ColumnLayout {
+        id: installation
+        property string name
+        Layout.fillWidth: true
+        spacing: 2
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: view.theme.gap
+            LabelText {
+                objectName: installation.name + "-text"
+                Layout.fillWidth: true
+                text: view.installed ? "Installed. From now on, open Quickshell Calendar from the application menu."
+                    : "Install the calendar to get a menu entry, sync in the background and see reminders while the window is closed."
+                wrapMode: Text.Wrap
+                font.pixelSize: view.theme.small
+                color: view.installed ? view.theme.primary : view.theme.muted
+            }
+            ActionButton {
+                objectName: installation.name + "-button"
+                visible: !view.installed
+                enabled: view.ready && !view.installing
+                outlined: true
+                text: view.installing ? "Installing…" : "Install"
+                onClicked: view.installRequested()
+            }
+        }
+        Problem {
+            objectName: installation.name + "-problem"
+            text: view.installProblem
+        }
     }
     component Setting: ColumnLayout {
         id: setting
@@ -342,6 +377,12 @@ FocusScope {
                 visible: !view.firstRun && !view.accounts.length
                 text: "No account yet"
             }
+            // After the first account, so that the first page has one thing to do.
+            Installation {
+                name: "welcome-install"
+                visible: view.firstRun && view.accounts.length > 0 && (!view.installed || view.justInstalled)
+                Layout.topMargin: view.theme.unit
+            }
             RowLayout {
                 Layout.alignment: view.firstRun ? Qt.AlignHCenter : Qt.AlignLeft
                 Layout.topMargin: view.firstRun ? view.theme.unit : 0
@@ -427,14 +468,10 @@ FocusScope {
                         onClicked: view.settingChanged("reminders", !checked)
                     }
                 }
-                LabelText {
+                Installation {
                     objectName: "notInstalled"
-                    visible: !view.installed
-                    Layout.fillWidth: true
-                    text: "Background sync and reminders need the installed calendar. Start it once with the option --install."
-                    wrapMode: Text.Wrap
-                    font.pixelSize: view.theme.small
-                    color: view.theme.muted
+                    name: "install"
+                    visible: !view.installed || view.justInstalled
                 }
             }
         }

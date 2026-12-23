@@ -28,7 +28,7 @@ Item {
 
         function initTestCase() {
             for (const name of ["hello", "range", "accounts", "calendars", "settings", "save_settings", "error_settings_changed",
-                                "set_account_enabled", "set_calendar_visible", "open_accounts", "error_missing_program",
+                                "set_account_enabled", "set_calendar_visible", "open_accounts", "install", "error_missing_program",
                                 "discard_edit", "send_edits", "push_status"]) {
                 const request = new XMLHttpRequest()
                 request.open("GET", Qt.resolvedUrl("fixtures/protocol/" + name + ".json"), false)
@@ -112,6 +112,44 @@ Item {
             compare(app.page, "calendar")
             app.openAccounts()
             verify(!shown("welcome") && shown("settingsList") && shown("back"))
+        }
+        function test_install_on_the_first_run() {
+            start([])
+            verify(!shown("welcome-install-button"))
+            app.askAccounts()
+            answer("accounts", {accounts: many(1)})
+            wait(20)
+            press("welcome-install-button")
+            // A second press while it runs asks nothing.
+            verify(!part("welcome-install-button").enabled)
+            app.install()
+            compare(asked("install").length, 1)
+            answer("install", {ok: false, code: "install_failed", message: "No space left."})
+            compare(part("welcome-install-problem").text, "No space left.")
+            verify(part("welcome-install-button").enabled && !app.notices.length)
+            press("welcome-install-button")
+            verify(!shown("welcome-install-problem"))
+            answer("install")
+            wait(20)
+            verify(part("welcome-install-text").text.startsWith("Installed.") && !shown("welcome-install-button"))
+            press("continue")
+            app.openAccounts()
+            wait(20)
+            verify(!shown("notInstalled"))
+        }
+        function test_install_in_the_settings() {
+            settings()
+            press("install-button")
+            // The helper stopped, so it can be tried again.
+            app.disconnected()
+            app.connected()
+            answer("hello")
+            wait(20)
+            press("install-button")
+            answer("install", {problem: {code: "background_off", message: "The timer is not running."}})
+            wait(20)
+            verify(part("install-text").text.startsWith("Installed."))
+            compare(part("install-problem").text, "The timer is not running.")
         }
         function test_escape_on_the_first_run_hides_the_window() {
             start([])

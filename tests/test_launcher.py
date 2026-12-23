@@ -2,10 +2,12 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import subprocess
 import sys
+import textwrap
 import tomllib
 import unittest
 from unittest.mock import patch
@@ -155,6 +157,19 @@ class SampleTest(OutsideCase):
         program.chmod(0o755)
         result = subprocess.run(["/bin/sh", "-c", module["exec"]], env={"HOME": str(home)}, capture_output=True, text=True, timeout=10)
         self.assertEqual((result.stdout, result.stderr), ("--waybar\n", ""))
+
+    def test_the_readme_shows_the_samples(self):
+        text = (ROOT / "README.md").read_text()
+        blocks = [textwrap.dedent(body).strip() for body in re.findall(r"^ *```\w+\n(.*?)^ *```$", text, re.S | re.M)]
+        for name in ("waybar/calendar.css", "waybar/calendar_menu.xml", "pypr/config.toml", "hypr/calendar.lua"):
+            self.assertIn((ROOT / name).read_text().strip(), blocks, name)
+        module, menu = (next(block for block in blocks if block.startswith(start)) for start in ('"custom/calendar"', '"menu"'))
+        shown = {**json.loads("{" + module.rstrip(",") + "}")["custom/calendar"], **json.loads("{" + menu + "}")}
+        # Without Pyprland, these two open the program itself.
+        program = "$HOME/.local/bin/quickshell-calendar"
+        self.assertEqual((shown["on-click"], shown["menu-actions"]["calendar"]), (program, program))
+        shown["on-click"] = shown["menu-actions"]["calendar"] = "pypr toggle calendar"
+        self.assertEqual(shown, json.loads((ROOT / "waybar/config.jsonc").read_text())["custom/calendar"])
 
     def test_waybar(self):
         module = json.loads((ROOT / "waybar/config.jsonc").read_text())["custom/calendar"]

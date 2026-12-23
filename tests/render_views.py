@@ -88,6 +88,9 @@ SCENES = {
     "accounts-first": "synced(); range([]); app.accountSeen = false; accounts([])",
     "accounts-first-missing": "synced(); range([]); app.accountSeen = false; accounts([]); click('add-account'); reply('error_missing_program', {}, 'open_accounts')",
     "accounts-first-two": "synced(); range([]); app.accountSeen = false; accounts([]); accounts(two())",
+    "accounts-first-install": "synced(); range([]); app.accountSeen = false; app.installed = false; accounts([]); accounts(two())",
+    "accounts-first-installed": "synced(); range([]); app.accountSeen = false; app.installed = false; accounts([]); accounts(two());"
+                                " click('welcome-install-button'); reply('install')",
     "accounts-first-unavailable": "synced(); range([]); app.accountSeen = false; accounts([], {code: 'goa_unavailable', message: 'GNOME Online Accounts does not answer.'})",
     "accounts": "app.openAccounts()",
     "accounts-discard": "app.openAccounts(); click('discard-44444444444444444444444444444444')",

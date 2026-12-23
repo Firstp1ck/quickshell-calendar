@@ -16,7 +16,7 @@ TestCase {
 
     function test_every_message_loads_data() {
         return ["accounts", "calendars", "delete_event", "discard_edit", "error_bad_request", "error_invalid",
-                "error_missing_program", "error_not_found", "error_settings_changed", "error_unknown_request", "event", "hello",
+                "error_missing_program", "error_not_found", "error_settings_changed", "error_unknown_request", "event", "hello", "install",
                 "load_series", "open_accounts", "open_link", "push_changed", "push_status", "range", "resolve_conflict",
                 "resolve_conflict_create_again", "save_event_change", "save_event_new", "save_event_series",
                 "save_settings", "send_edits", "set_account_enabled", "set_calendar_visible", "settings",

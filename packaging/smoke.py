@@ -147,7 +147,11 @@ class Smoke:
         self.run(command, "--uninstall")
         assert not command.exists() and not (data / "app").exists() and not any(unit.exists() for unit in units)
         assert (data / "calendar.sqlite3").is_file()
-        self.run(self.image, "--install")
+        # As the button Install does it in the window.
+        answer = self.run(self.runner, "-u", self.program / "helper.py", input='{"id":1,"request":"install"}\n')
+        reply = next(message for message in map(json.loads, answer.splitlines()) if message.get("reply") == 1)
+        assert reply["ok"] and reply["installed"] and not reply["problem"], reply
+        assert self.run(command, "--version").strip() == __version__
         self.run(self.image, "--uninstall", "--purge-data")
         assert not command.exists() and not data.exists(), sorted(data.rglob("*"))
 

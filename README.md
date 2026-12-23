@@ -38,7 +38,7 @@ sudo pacman -S --needed gnome-online-accounts-gtk gnome-keyring libnotify xdg-ut
   `mako`, `dunst` or `swaync`. Most desktops already run one.
 - `xdg-utils` opens an event in the browser.
 
-### 2. Download and install the calendar
+### 2. Download and start the calendar
 
 Download `Quickshell_Calendar-0.1.0-x86_64.tar` and its `.sha256` file from
 [GitHub Releases](https://github.com/Firstp1ck/quickshell-calendar/releases).
@@ -49,27 +49,30 @@ checksums. Then run in the download folder:
 sha256sum -c Quickshell_Calendar-0.1.0-x86_64.tar.sha256
 tar -xf Quickshell_Calendar-0.1.0-x86_64.tar
 chmod +x Quickshell_Calendar-0.1.0-x86_64.AppImage
-./Quickshell_Calendar-0.1.0-x86_64.AppImage --install
+./Quickshell_Calendar-0.1.0-x86_64.AppImage
 ```
 
-This installs the calendar for your user, without `sudo`. You get the command
-`~/.local/bin/quickshell-calendar`, a menu entry, a timer that syncs every 15
-minutes and a service that shows reminders. You can delete the download afterwards.
+If it cannot start because FUSE is missing, add `--appimage-extract-and-run` as the
+first option.
 
-To look at the calendar first, run the AppImage without `--install`. Background
-sync and reminders need the installation. If the AppImage cannot start because FUSE
-is missing, add `--appimage-extract-and-run` as the first option.
-
-### 3. Add your accounts
+### 3. Add your accounts and install
 
 ![Welcome page with the button Add account](docs/images/welcome.png)
 
-1. Open **Quickshell Calendar** from the application menu.
-2. Choose **Add account**. The window of GNOME Online Accounts opens.
-3. Choose **Google** or **Microsoft 365** there, sign in and leave **Calendar**
+1. Choose **Add account**. The window of GNOME Online Accounts opens.
+2. Choose **Google** or **Microsoft 365** there, sign in and leave **Calendar**
    switched on.
-4. Return to the calendar. The account appears within a few seconds. Repeat this
-   for every account, then choose **Continue**.
+3. Return to the calendar. The account appears within a few seconds. Repeat this
+   for every account.
+4. Choose **Install**, then **Continue**.
+
+**Install** needs no `sudo`. It adds **Quickshell Calendar** to your application menu
+and the command `~/.local/bin/quickshell-calendar`. It also starts a timer that syncs
+every 15 minutes and a service that shows reminders. You can delete the download
+afterwards.
+
+If you skip it, the calendar works only while its window is open. The button is also in
+the settings, and running the AppImage with `--install` in a terminal does the same.
 
 The first sync reads the previous month and the next six months. Other months are
 read when you open them. Everything that was read stays available offline.
@@ -121,40 +124,184 @@ also while the window is closed. The same event in several calendars reminds onc
 
 ## Add it to the desktop
 
-The samples in this repository connect the installed calendar to Waybar, Pyprland
-and Hyprland with Lua configuration. Merge them into your own files.
-Installing the calendar never changes these files.
+[Install the calendar](#3-add-your-accounts-and-install) first. It never changes your
+desktop configuration, so you add these parts yourself. Waybar works alone. Pyprland and
+Hyprland are optional.
+
+### Waybar
 
 ![Waybar tooltip with a timeline of the next events](docs/images/hover-timeline.png)
 
-1. Install the programs. Pyprland comes from the AUR, here with `yay`:
+The module shows the date and time. Hover over it to see your next events, up to 16,
+and click it to open the calendar.
 
-   ```sh
-   sudo pacman -S --needed waybar ttf-jetbrains-mono-nerd
-   yay -S pyprland
+1. Open your Waybar configuration, usually `~/.config/waybar/config.jsonc` or
+   `~/.config/waybar/config`. Add this module next to the other modules, inside the
+   outer braces:
+
+   ```jsonc
+   "custom/calendar": {
+     "exec": "\"$HOME/.local/bin/quickshell-calendar\" --waybar",
+     "return-type": "json",
+     "restart-interval": 3,
+     "exec-on-event": false,
+     "on-click": "$HOME/.local/bin/quickshell-calendar"
+   },
    ```
 
-2. **Pyprland** shows and hides the window. Add `[scratchpads.calendar]` from
-   [pypr/config.toml](pypr/config.toml) to `~/.config/pypr/config.toml`, and
-   `"scratchpads"` to your list of plugins. `pypr` must be started with Hyprland.
-3. **Hyprland** lets the windows float. Add the rules from
-   [hypr/calendar.lua](hypr/calendar.lua) to your Lua configuration.
-4. **Waybar** shows the date and time. Add `custom/calendar` from
-   [waybar/config.jsonc](waybar/config.jsonc) to your configuration, and put it in
-   the module list in place of `clock`. Copy the style and the menu, and add
-   `@import "calendar.css";` at the top of your `style.css`:
+2. Put `"custom/calendar"` into `modules-left`, `modules-center` or `modules-right`. If
+   you have `"clock"` there, replace it, because the module shows the time too:
 
-   ```sh
-   mkdir -p ~/.config/waybar
-   cp -n waybar/calendar.css waybar/calendar_menu.xml ~/.config/waybar/
+   ```jsonc
+   "modules-center": ["custom/calendar"],
    ```
 
-5. Restart Pyprland and Waybar, and reload Hyprland.
+3. For the look in the picture, save this as `~/.config/waybar/calendar.css`. It uses
+   the font `ttf-jetbrains-mono-nerd`. The two `tooltip` rules change the tooltips of all
+   modules, so leave them out to keep yours.
 
-Hover over the clock to see your next events, up to 16. Click it to show or
-hide the calendar, and right-click it for the menu. The Timer entries in the menu
-are examples that you can remove. See [the user reference](TECHNICAL.md#desktop-integration)
-for details.
+   ```css
+   #custom-calendar {
+     color: #96d8ff;
+     background: rgba(21, 18, 27, 0.8);
+     font-family: "JetBrainsMono Nerd Font";
+     font-weight: bold;
+     font-size: 15px;
+     padding: 6px 10px;
+     margin: 4px 0 0;
+     border: 0.75px solid #96d8ff;
+     border-radius: 10px;
+   }
+
+   #custom-calendar:hover {
+     background-color: rgba(18, 38, 70, 0.5);
+     border-color: #cdd6f4;
+   }
+
+   tooltip {
+     background: #11111b;
+     border: 1px solid #96d8ff;
+     border-radius: 10px;
+   }
+
+   tooltip label {
+     color: #cdd6f4;
+   }
+   ```
+
+   Then add this line at the top of `~/.config/waybar/style.css`:
+
+   ```css
+   @import "calendar.css";
+   ```
+
+4. Reload Waybar:
+
+   ```sh
+   pkill -USR2 -x waybar
+   ```
+
+If the module stays empty, run `~/.local/bin/quickshell-calendar --waybar` in a terminal.
+It should print a line that starts with `{"text":`. End it with `Ctrl+C`. If it prints
+one, look for the mistake in the Waybar configuration.
+
+<details>
+<summary>Optional: a right-click menu with a 10 minute timer</summary>
+
+Save this as `~/.config/waybar/calendar_menu.xml`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <object class="GtkMenu" id="menu">
+    <child>
+      <object class="GtkMenuItem" id="calendar">
+        <property name="label">Calendar</property>
+      </object>
+    </child>
+    <child><object class="GtkSeparatorMenuItem"/></child>
+    <child>
+      <object class="GtkMenuItem" id="timer">
+        <property name="label">Timer</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkMenuItem" id="timestop">
+        <property name="label">Timestop</property>
+      </object>
+    </child>
+  </object>
+</interface>
+```
+
+Add these lines to the module `custom/calendar`, with a comma after the line before them,
+and reload Waybar:
+
+```jsonc
+"menu": "on-click-right",
+"menu-file": "$HOME/.config/waybar/calendar_menu.xml",
+"menu-actions": {
+  "calendar": "$HOME/.local/bin/quickshell-calendar",
+  "timer": "systemd-run --user --unit=waybar-timer --on-active=10min notify-send Timer '10 minutes are over.'",
+  "timestop": "systemctl --user stop waybar-timer.timer"
+}
+```
+
+</details>
+
+### Pyprland: show and hide with one click
+
+Without Pyprland, every click on the module opens another window. As a Pyprland
+scratchpad, the calendar slides in from the top, and a second click hides it.
+
+1. Install Pyprland from the AUR, for example with `yay -S pyprland`, and
+   [start `pypr` with Hyprland](https://hyprland-community.github.io/pyprland/).
+2. Add this to `~/.config/pypr/config.toml`. If you have a list of `plugins`, add
+   `"scratchpads"` to it instead of writing a second one:
+
+   ```toml
+   [pyprland]
+   plugins = ["scratchpads"]
+
+   [scratchpads.calendar]
+   animation = "fromTop"
+   command = '"$HOME/.local/bin/quickshell-calendar" --scratchpad'
+   class = "quickshell.calendar"
+   size = "90% 80%"
+   max_size = "860px 640px"
+   margin = 50
+   unfocus = "hide"
+   lazy = true
+   ```
+
+3. In the Waybar module, change `on-click` to `"pypr toggle calendar"`. If you added the
+   menu, change `calendar` in `menu-actions` too.
+4. Run `pypr reload`, then reload Waybar as above.
+
+### Hyprland: let the windows float
+
+These rules are for Hyprland with Lua configuration, for example in
+`~/.config/hypr/hyprland.lua`. Hyprland reads them when you save the file.
+
+```lua
+hl.window_rule({
+    name = "pypr-calendar-float",
+    match = { class = "quickshell.calendar" },
+    float = true,
+    border_size = 0,
+})
+
+hl.window_rule({
+    name = "calendar-window-float",
+    match = { class = "quickshell.calendar.window" },
+    float = true,
+    center = true,
+    border_size = 0,
+})
+```
+
+The same samples are in the folders [waybar](waybar), [pypr](pypr) and [hypr](hypr).
+[The user reference](TECHNICAL.md#desktop-integration) explains them in detail.
 
 ## What it cannot do
 

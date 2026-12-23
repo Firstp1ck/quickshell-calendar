@@ -140,7 +140,7 @@ class Helper:
             "hello": self.hello, "accounts": self.accounts, "calendars": self.calendars, "range": self.range,
             "set_calendar_visible": self.set_calendar_visible, "set_account_enabled": self.set_account_enabled,
             "settings": self.settings, "save_settings": self.save_settings, "sync": self.start_sync, "open_link": self.open_link,
-            "event": self.event, "open_accounts": self.open_accounts,
+            "event": self.event, "open_accounts": self.open_accounts, "install": self.install,
             "save_event": self.save_event, "delete_event": self.delete_event, "load_series": self.load_series,
             "resolve_conflict": self.resolve_conflict, "discard_edit": self.discard_edit, "send_edits": self.send_edits,
         }
@@ -210,6 +210,15 @@ class Helper:
         settings, revision, problem = config.load()
         return {"settings": settings.as_dict(), "revision": revision, "problem": problem,
                 "installed": deployment.unit_path(deployment.TIMER).exists()}
+
+    def install(self, request):
+        """Install the running program for this user, as `--install` does."""
+        try:
+            problems = deployment.install_app()
+        except (deployment.DeploymentError, OSError) as exc:
+            raise RequestError("install_failed", f"The calendar was not installed. {exc}") from None
+        problem = {"code": "background_off", "message": " ".join(problems)} if problems else None
+        return {**self.settings(request), "problem": problem}
 
     def save_settings(self, request):
         settings = config.from_dict(self._value(request, "settings", dict))

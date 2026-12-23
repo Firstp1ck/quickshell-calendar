@@ -219,6 +219,10 @@ Field: `operation_ids`, a list of held or failed edits to send now. An empty lis
 
 No fields. Opens the window of GNOME Online Accounts, or GNOME Settings when only that is installed. Fails with `missing_program` when both are missing. The reply has no more fields.
 
+### `install` (wave 4)
+
+No fields. Installs the running program for this user, or updates it, as the option `--install` does: the program, the command, the menu entry, the sync timer and the reminder service. Reply: the same fields as `settings`. When the program is installed but its background work did not start, `problem` has the code `background_off`. Fails with `install_failed` when a file belongs to something else or cannot be written. The reply can take some seconds.
+
 ## Pushes
 
 ### `changed` (wave 1)

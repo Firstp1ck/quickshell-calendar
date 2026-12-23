@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "quickshell/calendar")]
 from fake_busctl import CLIENT_SECRET, account, write_state
+from deployment import DeploymentError
 from fake_provider import FakeProvider
 from goa import Goa
 from helper import Helper, same_events
@@ -279,6 +280,22 @@ class RequestTest(HelperCase):
         while not opened.exists() and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertEqual(opened.read_text(), "https://calendar.example.com/1\n")
+
+    def test_install(self):
+        with patch("deployment.install_app") as install_app:
+            timer = self.root / "config/systemd/user/quickshell-calendar-sync.timer"
+            install_app.side_effect = lambda: (timer.parent.mkdir(parents=True), timer.touch(), [])[-1]
+            self.assertFalse(self.ask("settings")["installed"])
+            reply = self.ask("install")
+            self.assertEqual((reply["ok"], reply["installed"], reply["problem"]), (True, True, None))
+            install_app.side_effect = None
+            install_app.return_value = ["No timer.", "No reminders."]
+            self.assertEqual(self.ask("install")["problem"], {"code": "background_off", "message": "No timer. No reminders."})
+            for error in (DeploymentError("Not ours: /x"), OSError(28, "No space left on device")):
+                install_app.side_effect = error
+                reply = self.ask("install")
+                self.assertEqual(reply["code"], "install_failed")
+                self.assertIn(str(error), reply["message"])
 
     def test_online_accounts_open_with_the_program_that_exists(self):
         programs = self.root / "programs"

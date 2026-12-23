@@ -50,7 +50,7 @@ command opens the window.
 | `--waybar` | Writes the lines for a Waybar module |
 | `--reminders` | Shows reminders until it is ended |
 | `--diagnose` | Checks programs, accounts and stored data. Shows no names, addresses or titles |
-| `--install` | Installs or updates the program for your user |
+| `--install` | Installs or updates the program for your user. **Install** in the window does the same |
 | `--uninstall` | Removes the program. Settings and stored calendars stay |
 | `--uninstall --purge-data` | Also deletes the stored calendars, but not while changes are waiting |
 | `--uninstall --purge-data --force` | Also deletes changes that were not sent |
@@ -141,9 +141,10 @@ show the same reminder too.
 
 ## Desktop integration
 
-Install the calendar first with the [quick start](README.md#quick-start). Merge the
-samples into your existing files. Copying a complete sample over your configuration
-would replace unrelated settings.
+[Add it to the desktop](README.md#add-it-to-the-desktop) has the steps. The samples in this
+repository are the setup with Waybar, Pyprland and Hyprland together. Merge them into your
+existing files. Copying a complete sample over your configuration would replace unrelated
+settings.
 
 ### Waybar
 
@@ -153,8 +154,8 @@ language of your system. The tooltip shows the next 16 events
 within 31 days. Each bar has the color of the account. An event that several
 calendars have is one bar, with the colors of the other accounts at its end.
 
-- A left click runs `pypr toggle calendar`. Without Pyprland, change `on-click` to
-  `~/.local/bin/quickshell-calendar`, which opens a new window on every click.
+- A left click runs `pypr toggle calendar`. Without Pyprland, `on-click` is
+  `$HOME/.local/bin/quickshell-calendar`, which opens a new window on every click.
 - A right click opens the menu from [waybar/calendar_menu.xml](waybar/calendar_menu.xml).
   **Timer** starts a 10 minute timer and **Timestop** stops it. They are examples and
   have nothing to do with your events. To remove one, delete its entry from the menu
@@ -187,7 +188,7 @@ Your paths differ if you set `XDG_CONFIG_HOME` or `XDG_DATA_HOME`.
 | `~/.config/systemd/user/quickshell-calendar-*` | Sync service, sync timer and reminder service |
 
 `XDG_CONFIG_HOME` must also be known to your systemd user session. If only your shell
-sets it, systemd does not find the units, and `--install` prints a note.
+sets it, systemd does not find the units, and the installation says so.
 
 You can edit the settings file. If it has a mistake, the calendar uses the default
 settings, says so and leaves the file alone until you change a setting in the window.

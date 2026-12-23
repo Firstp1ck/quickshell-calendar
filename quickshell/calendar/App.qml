@@ -45,6 +45,9 @@ Rectangle {
     property var settings: ({default_calendar: null, first_weekday: "monday", background_sync: true, reminders: true})
     property string revision // of the settings file
     property bool installed: true
+    property bool installing: false
+    property bool justInstalled: false
+    property string installProblem
     property var savings: [] // changed settings, [{name, value}], of which the first is being saved
     property var settingProblems: ({}) // name of a setting: why it was not saved
     property var wishes: ({}) // account or calendar: whether the user just switched it on
@@ -163,6 +166,7 @@ Rectangle {
         savings = []
         wishes = {}
         addProblem = ""
+        installing = false
         pending = {}
         newest = {}
         status = null
@@ -376,6 +380,18 @@ Rectangle {
             return true
         })
     }
+    function install() {
+        if (!ready || installing) return
+        installing = true
+        installProblem = ""
+        send("install", {}, reply => {
+            installing = false
+            if (reply.ok) takeSettings(reply)
+            justInstalled = reply.ok
+            installProblem = (reply.ok ? reply.problem?.message : reply.message) ?? ""
+            return true
+        })
+    }
     function sync() {
         report("")
         syncAsked = clock().getTime()
@@ -540,6 +556,8 @@ Rectangle {
         }
         report("")
         addProblem = ""
+        installProblem = ""
+        justInstalled = false
         settingProblems = {}
         firstRun = false
         page = "accounts"
@@ -844,11 +862,15 @@ Rectangle {
                 defaultCalendar: app.defaultCalendar
                 settingProblems: app.settingProblems
                 installed: app.installed
+                installing: app.installing
+                justInstalled: app.justInstalled
+                installProblem: app.installProblem
                 goaProblem: app.goaProblem?.message ?? ""
                 addProblem: app.addProblem
                 syncing: !!app.status?.syncing
                 today: app.today
                 onAccountsRequested: app.openOnlineAccounts()
+                onInstallRequested: app.install()
                 onAccountSwitched: (account, on) => app.wish(account, on, "set_account_enabled", {account: account, enabled: on})
                 onCalendarSwitched: (calendar, on) => app.wish(calendar, on, "set_calendar_visible", {calendar: calendar, visible: on})
                 onSettingChanged: (name, value) => app.changeSetting(name, value)

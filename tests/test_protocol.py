@@ -53,7 +53,7 @@ class ProtocolTest(unittest.TestCase):
                          if (each["wave"] in ("1", "3") or "event" in each.get("reply", ())) and "request" in each]
                 ready.sort(key=lambda each: each["request"]["id"])
                 # test_helper.py covers those that start something outside the helper.
-                self.assertEqual({each["request"]["request"] for each in ready} | {"sync", "open_link", "open_accounts"}, {*helper.requests, "dance"})
+                self.assertEqual({each["request"]["request"] for each in ready} | {"sync", "open_link", "open_accounts", "install"}, {*helper.requests, "dance"})
                 sending = {"save_event", "delete_event", "resolve_conflict", "send_edits"}
                 for fixture in ready:
                     output.seek(0)
@@ -82,7 +82,7 @@ class ProtocolTest(unittest.TestCase):
     def test_every_request_and_push_has_a_fixture(self):
         requests = {each["request"]["request"] for each in FIXTURES.values() if "request" in each}
         self.assertEqual(requests - {"dance"}, {
-            "save_event", "delete_event", "load_series", "resolve_conflict", "discard_edit", "send_edits", "sync", "open_link", "event", "open_accounts", "hello", "accounts", "calendars", "range", "set_calendar_visible", "set_account_enabled", "settings", "save_settings"})
+            "save_event", "delete_event", "load_series", "resolve_conflict", "discard_edit", "send_edits", "sync", "open_link", "event", "open_accounts", "install", "hello", "accounts", "calendars", "range", "set_calendar_visible", "set_account_enabled", "settings", "save_settings"})
         self.assertEqual({each["push"]["event"] for each in FIXTURES.values() if "push" in each}, {"changed", "status"})
         for name, fixture in FIXTURES.items():
             with self.subTest(fixture=name):
