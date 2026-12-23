@@ -17,7 +17,7 @@
 
 1. `ical.py`: read and write calendar files, repeat rules, time zones, reminders. Compare the rules with `python-dateutil`.
 2. `caldav.py` and `transport.py`: find calendars, read a range, create, change, delete.
-3. `goa.py`, `sync.py`, `store.py` (database version 2 allows the new providers and keeps all data), `helper.py`.
+3. `goa.py`, `sync.py`, `store.py` (database version 3 allows the new providers and keeps all data), `helper.py`.
 4. Window: provider names, reminder choices, welcome text, warnings.
 5. Tests with a local fake server, then a real check against Radicale and Nextcloud in containers.
 6. Independent review of password handling, writes and the database update. Docs, full suite, AppImage build.

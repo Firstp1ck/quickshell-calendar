@@ -81,6 +81,9 @@ class GoaTest(unittest.TestCase):
         write_state(self.state, [account("account_1", "ms_graph", "b@example.com")])
         self.assertEqual(self.goa.owner("account_1"), ("ms_graph", "b@example.com"))
         self.assertEqual(self.methods(), ["ProviderType"])
+        # Only an account with a password needs the other name.
+        write_state(self.state, [account("account_1", "google", "b@example.com", label="")])
+        self.assertEqual(self.goa.owner("account_1"), ("google", "b@example.com"))
         write_state(self.state, [])
         with self.assertRaises(GoaError):
             self.goa.owner("account_1")

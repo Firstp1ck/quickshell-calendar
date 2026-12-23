@@ -13,6 +13,8 @@ FORMS = {"location": ("GEO", "X-APPLE-STRUCTURED-LOCATION"), "notes": ("X-ALT-DE
 POPUPS = ("DISPLAY", "AUDIO")
 REPEATING = ("RRULE", "RDATE", "EXDATE", "EXRULE")
 SECOND, MINUTE, DAY = timedelta(seconds=1), timedelta(minutes=1), timedelta(days=1)
+# A small file with a rule for every second would fill the memory.
+TIMES_A_DAY = 24
 PRODUCT = "-//Quickshell Calendar//EN"
 
 
@@ -380,8 +382,11 @@ class Rule:
         if any(count for count, _ in self.weekdays) and self.every not in ("MONTHLY", "YEARLY") \
                 or self.weeks and self.every != "YEARLY":
             raise Unknown("unknown rule")
-        self.clocks = sorted(time(*each) for each in _product(numbers("BYHOUR", 0, 23) or [start.hour],
-                             numbers("BYMINUTE", 0, 59) or [start.minute], numbers("BYSECOND", 0, 59) or [start.second]))
+        clocks = {(hour, minute, second) for hour in numbers("BYHOUR", 0, 23) or [start.hour]
+                  for minute in numbers("BYMINUTE", 0, 59) or [start.minute] for second in numbers("BYSECOND", 0, 59) or [start.second]}
+        if len(clocks) > TIMES_A_DAY:
+            raise Unknown("too many dates")
+        self.clocks = sorted(time(*each) for each in clocks)
         self.own_clock = any(name in parts for name in ("BYHOUR", "BYMINUTE", "BYSECOND"))
         if not (self.weekdays or self.month_days or self.year_days):
             # What the rule leaves open comes from the start.
@@ -478,10 +483,6 @@ def _between(number, low, high):
     return number
 
 
-def _product(hours, minutes, seconds):
-    return {(hour, minute, second) for hour in hours for minute in minutes for second in seconds}
-
-
 def _until(text, zone):
     """The last wall time of a rule. A date includes its whole day."""
     if len(text) == 8:
@@ -552,7 +553,10 @@ class Entry:
         start = self.zones.times(self.master.line("DTSTART"))[0]
         if self.master.line("EXRULE"):
             raise Unknown("unknown rule")
-        return start, [Rule(line.value, start.wall, start.zone) for line in self.master.all("RRULE")]
+        rules = [Rule(line.value, start.wall, start.zone) for line in self.master.all("RRULE")]
+        if sum(len(each.clocks) for each in rules) > TIMES_A_DAY:
+            raise Unknown("too many dates")
+        return start, rules
 
     def span(self, component):
         """The start and the end of an event."""

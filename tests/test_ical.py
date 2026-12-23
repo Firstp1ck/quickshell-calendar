@@ -203,6 +203,13 @@ class SeriesTest(IcalCase):
         self.assertFalse(ical.Entry(ics(*WEEKLY, "END:VEVENT", "BEGIN:VEVENT", "UID:w", "RECURRENCE-ID;RANGE=THISANDFUTURE:20260309T080000Z",
                                         "DTSTART:20260309T090000Z").encode()).known)
 
+    def test_too_many_dates_a_day_are_not_worked_out(self):
+        every = lambda count: ",".join(map(str, range(count)))
+        for rules, known in (((f"BYHOUR={every(24)}",), True), ((f"BYHOUR={every(24)};BYMINUTE={every(60)};BYSECOND={every(60)}",), False),
+                             ((f"BYHOUR={every(13)}", f"BYHOUR={every(13)};BYMINUTE=30"), False)):
+            found = entry("UID:1", "DTSTART:20260302T000000Z", *(f"RRULE:FREQ=DAILY;{rule}" for rule in rules))
+            self.assertEqual((found.known, len(dates(found)) > 1), (known, known))
+
     def test_only_a_changed_event_counts_as_a_new_revision(self):
         found = entry("UID:1", "DTSTART:20260302T080000Z", "SEQUENCE:4")
         found.change(None, {"reminders": [5]})

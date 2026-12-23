@@ -113,8 +113,9 @@ class Goa:
         names = ("ProviderType", "Identity", "PresentationIdentity")
         answers = self._answers("get-property", self._path(goa_id), SERVICE + ".Account", *names)
         try:
-            provider, identity, presented = (self._typed(answer["data"], str) for answer in answers)
-            return provider, presented if provider in PASSWORD_PROVIDERS else identity
+            provider, identity, presented = (answer["data"] for answer in answers)
+            # The other name can be empty for an account that does not need it.
+            return self._typed(provider, str), self._typed(presented if provider in PASSWORD_PROVIDERS else identity, str)
         except (KeyError, TypeError, ValueError):
             raise GoaError("GNOME Online Accounts gave an unexpected answer.") from None
 

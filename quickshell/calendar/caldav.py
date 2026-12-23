@@ -128,13 +128,18 @@ class CalDav:
         return found
 
     def event(self, _calendar_id, event_id):
-        """One event, one date of a series, or a series itself. None means it was deleted."""
+        """One event or one date of a series. None means it was deleted, or that a series took its place."""
+        return self._read(event_id, False)
+
+    def series(self, _calendar_id, event_id):
+        """A series itself, or the single event that it was changed to. None means it was deleted."""
+        return self._read(event_id, True)
+
+    def _read(self, event_id, may_repeat):
         with expected_answer():
             url, _, key = event_id.partition("#")
             version, entry = self._entry(url)
-            return self._one(url, version, entry, key)
-
-    series = event
+            return None if entry.repeats and not (key or may_repeat) else self._one(url, version, entry, key)
 
     def default_reminders(self, _calendar_id):
         """These calendars have none."""
@@ -150,7 +155,7 @@ class CalDav:
     def created(self, calendar_id, create_id, _sent):
         """The event made with this ID, or None when there is none."""
         try:
-            return self.event(calendar_id, _file(calendar_id, create_id))
+            return self.series(calendar_id, _file(calendar_id, create_id))
         except ProviderError as error:
             if error.status not in (404, 410):
                 raise
@@ -178,7 +183,7 @@ class CalDav:
                 entry.change(key or None, wanted)
             data = ical.write(entry.calendar)
         self.transport.put(url, data, {"If-Match": version})
-        return self._read_back(lambda: self.event(calendar_id, event_id))
+        return self._read_back(lambda: self._read(event_id, series))
 
     def delete(self, _calendar_id, event_id, version, _guests):
         url, _, key = event_id.partition("#")
@@ -241,7 +246,7 @@ class CalDav:
             series_id=url if date.key and entry.repeats else None,
             view_only="other_organizer" if not own else None if not entry.master or entry.known else "unknown_rule",
             guests=len(guests), organizer=None if own else organizer.parameters.get("CN") or _address(organizer.value),
-            create_id=entry.uid or None, reminders=ical.reminders(component, start, date.end))
+            create_id=entry.uid or url, reminders=ical.reminders(component, start, date.end))
 
     def _query(self, calendar_id, condition):
         """The address, version and content of the files with an event that fits."""
@@ -327,7 +332,7 @@ def _propfind(*names):
 
 def _results(answer):
     """The address, status and found properties of each result in an answer."""
-    if re.search(rb"<!DOCTYPE|<!ENTITY", answer, re.IGNORECASE):
+    if re.search(rb"<!DOCTYPE|<!ENTITY|\0", answer, re.IGNORECASE):
         raise ValueError("unexpected XML")
     try:
         results = ElementTree.fromstring(answer).findall(DAV + "response")

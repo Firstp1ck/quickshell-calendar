@@ -77,9 +77,9 @@ CalDAV was tested with Nextcloud 35 and Radicale. For these accounts:
   not secure". Plain `http` works only for a server on this computer.
 - The server has to accept the password with Basic authentication. Digest does not work.
 - The calendar works out repeating events itself. An event with a rule that it does not
-  know, such as every hour, is view-only and shows only its first date. The same goes
-  for a series with a changed date that also counts for all later dates, or with extra
-  dates that have their own length.
+  know, such as every hour or more than 24 times a day, is view-only and shows only its
+  first date. A series is also view-only when one change counts for all later dates, or
+  when extra dates have their own length.
 - There is no **Calendar default** for reminders, and no **Open in browser**.
 
 - Switch an account off in the calendar to stop reading it. Its stored events are
@@ -217,7 +217,8 @@ settings, says so and leaves the file alone until you change a setting in the wi
 
 - **Services:** requests go to `www.googleapis.com`, `graph.microsoft.com` and the CalDAV
   servers of your accounts, only for accounts that are switched on. GNOME Online Accounts does the sign-in on its own
-  and contacts the providers for that. A `https_proxy` set in your environment is used.
+  and contacts the providers for that. A `https_proxy` set in your environment is used,
+  a `http_proxy` is not.
 - **Sign-in:** GNOME Online Accounts keeps the sign-in in your keyring. The calendar gets
   an access token for each sync, or the password of a CalDAV account. It keeps them in
   memory and never writes them to a file, a log or a program argument. A password goes

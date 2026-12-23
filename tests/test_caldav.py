@@ -15,6 +15,7 @@ from fake_busctl import password_account, write_state
 from fake_caldav import PASSWORD, TASKS, FakeCalDav, ics
 from goa import Goa, Login
 from helper import event_reply
+from locks import SendLock
 import model
 from store import Store
 from sync import Sync
@@ -290,6 +291,28 @@ class SyncTest(CalDavCase):
         self.sync.send()
         self.assertEqual(self.shown()[0]["entry"]["state"], "conflict")
         self.assertIn("SUMMARY:Dinner", self.fake.text("lunch"))
+
+    def test_a_series_made_of_the_event_is_never_touched(self):
+        series = ics(*LUNCH, "RRULE:FREQ=DAILY;COUNT=5")
+        for number, kind in enumerate(("update", "delete"), 1):
+            with self.subTest(kind=kind):
+                self.fake.add("lunch", ics(*LUNCH))
+                self.sync.run()
+                lunch, = self.shown()
+                seen = event_reply(lunch, ZONE)
+                with Store(self.folder) as store:
+                    if kind == "update":
+                        store.queue_update(f"{number:032}", lunch["key"], seen, {**seen, "start_time": "15:00", "end_time": "16:00"}, ZONE)
+                    else:
+                        store.queue_delete(f"{number:032}", lunch["key"], seen, ZONE)
+                self.fake.add("lunch", series)
+                self.sync.send()
+                self.assertEqual(self.fake.text("lunch"), series)
+                with Store(self.folder) as store:
+                    self.assertEqual([each["entry"]["state"] for each in store.edits()], ["conflict"] * (kind == "update"))
+                    for each in store.edits():
+                        with SendLock(self.folder) as lock:
+                            store.discard(each["entry"]["operation_id"], lock)
 
     def test_a_changed_password(self):
         self.fake.password = "marker-new"

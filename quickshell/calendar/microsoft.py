@@ -37,16 +37,24 @@ class Microsoft:
                     if not item.get("isCancelled")]
 
     def event(self, calendar_id, event_id):
-        """One event, one date of a series, or a series itself. None means it was cancelled.
+        """One event or one date of a series. None means it was cancelled, or that a series took its place.
 
-        A deleted one is a ProviderError with status 404. The zone of a series can be a custom one,
-        for which model.is_zone() is false.
+        A deleted one is a ProviderError with status 404.
         """
-        with expected_answer():
-            item = self.transport.get(_event_path(calendar_id, event_id), {"$select": ",".join(FIELDS)}, HEADERS)
-            return None if item.get("isCancelled") else _event(item)
+        return self._read(calendar_id, event_id, False)
 
-    series = event
+    def series(self, calendar_id, event_id):
+        """A series itself, or the single event that it was changed to. None and errors are those of event().
+
+        The zone can be a custom one, for which model.is_zone() is false.
+        """
+        return self._read(calendar_id, event_id, True)
+
+    def _read(self, calendar_id, event_id, may_repeat):
+        with expected_answer():
+            item = self.transport.get(_event_path(calendar_id, event_id), {"$select": ",".join((*FIELDS, "type"))}, HEADERS)
+            gone = item.get("isCancelled") or item["type"] == "seriesMaster" and not may_repeat
+            return None if gone else _event(item)
 
     def create_id(self, calendar_id, series_id):
         """The transactionId of a series, for dates that came without it."""

@@ -14,7 +14,7 @@ import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener, getproxies
 import hostenv
 
 TIMEOUT_SECONDS = 10
@@ -122,7 +122,9 @@ class Transport:
     @cached_property
     def _opener(self):
         secure = [_Https(context=hostenv.tls_context())] if self.secure else []
-        return build_opener(_NoRedirect, _Http, *secure)
+        # Only this computer is reached over http, and a proxy elsewhere would see the password.
+        proxies = {scheme: proxy for scheme, proxy in getproxies().items() if scheme == "https"}
+        return build_opener(_NoRedirect, _Http, ProxyHandler(proxies), *secure)
 
     def _send(self, url, token, headers, method, data):
         """Answer within the time limit, however slowly the parts of an answer arrive.

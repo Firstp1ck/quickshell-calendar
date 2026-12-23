@@ -9,7 +9,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "quickshell/calendar")]
 from locks import SendLock
 import model
 from store import Refused
-from test_send import APRIL, BOTH, CALENDARS, GOOGLE, MARCH, MICROSOFT, WINDOWS, SendCase
+from test_send import APRIL, BOTH, CALENDARS, GOOGLE, MARCH, MICROSOFT, WINDOWS, SendCase, weekly
 from test_sync import ZONE
 
 
@@ -136,6 +136,21 @@ class ConflictTest(SendCase):
                 self.elsewhere(provider, event_id, colorId="3")
                 self.sync.send()
                 self.assertEqual((self.edits(), self.at_provider(provider, event_id)), ([], None))
+
+    def test_a_series_made_of_the_event_is_never_touched(self):
+        for provider in BOTH:
+            for kind, left in (("update", [("conflict", None, "update")]), ("delete", [])):
+                with self.subTest(provider=provider, kind=kind):
+                    event_id, key = self.opened(provider)
+                    self.change(key, start_time="15:00", end_time="16:00") if kind == "update" else self.delete(key)
+                    self.elsewhere(provider, event_id, recurrence=["RRULE:FREQ=WEEKLY"] if provider == GOOGLE else weekly())
+                    before = self.at_provider(provider, event_id)
+                    self.sync.send()
+                    self.assertEqual((self.at_provider(provider, event_id), self.edits()), (before, left))
+                    if left:
+                        self.assertIsNone(self.entry()["theirs"])
+                        with self.store() as store, SendLock(self.folder) as lock:
+                            store.discard(self.entry()["operation_id"], lock)
 
     def test_deleted_elsewhere(self):
         for provider in BOTH:

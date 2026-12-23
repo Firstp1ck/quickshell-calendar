@@ -161,13 +161,10 @@ class TransportTest(unittest.TestCase):
                 self.assertEqual(len(ended), 4)
                 self.assertNotIn(b"marker-token", b"".join(received))
 
-    def test_a_proxy_from_the_environment_is_used(self):
-        with patch.dict(os.environ, http_proxy=self.fake.address, no_proxy=""):
-            transport = Transport(self.fake.google.replace("127.0.0.1", "calendar.invalid"), self.access)
-            self.fake.fault(status=404)
-            with self.assertRaises(ProviderError) as caught:
-                transport.get("/calendars/home")
-        self.assertEqual((caught.exception.status, len(self.fake.requests)), (404, 1))
+    def test_a_proxy_never_sees_what_is_not_encrypted(self):
+        with patch.dict(os.environ, http_proxy=self.fake.address, https_proxy=self.fake.address, no_proxy=""):
+            self.assertEqual(self.refused(lambda: Transport("http://localhost:1", self.access).get("/calendars/home")), ("offline", None))
+        self.assertEqual(self.fake.requests, [])
 
     def test_a_short_answer_is_an_error(self):
         # A complete answer that is not JSON would be reported with its status 200.

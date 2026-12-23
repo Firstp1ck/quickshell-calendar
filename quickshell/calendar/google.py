@@ -39,12 +39,18 @@ class Google:
             return [_event(item, defaults) for item in items if item.get("status") != "cancelled"]
 
     def event(self, calendar_id, event_id):
-        """One event, one date of a series, or a series itself. None means it was deleted."""
+        """One event or one date of a series. None means it was deleted, or that a series took its place."""
+        return self._read(calendar_id, event_id, False)
+
+    def series(self, calendar_id, event_id):
+        """A series itself, or the single event that it was changed to. None means it was deleted."""
+        return self._read(calendar_id, event_id, True)
+
+    def _read(self, calendar_id, event_id, may_repeat):
         with expected_answer():
             item = self.transport.get(_event_path(calendar_id, event_id))
-            return None if item.get("status") == "cancelled" else _event(item)
-
-    series = event
+            gone = item.get("status") == "cancelled" or item.get("recurrence") and not may_repeat
+            return None if gone else _event(item)
 
     def default_reminders(self, calendar_id):
         """The minutes of the calendar's default popup reminders."""
@@ -58,7 +64,7 @@ class Google:
     def created(self, calendar_id, create_id, _sent):
         """The event made with this ID, or None when it never arrived. The code `deleted` means deleted since then."""
         try:
-            found = self.event(calendar_id, create_id)
+            found = self.series(calendar_id, create_id)
         except ProviderError as error:
             if error.status != 404:
                 raise

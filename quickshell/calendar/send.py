@@ -177,10 +177,13 @@ class Sender:
         self.store.conflict(entry["operation_id"], self.lock, found)
 
     def _find(self, entry):
-        """The event as it is now. None means that it was deleted, not that access to the calendar was lost."""
+        """The event as it is now. None means that it was deleted, not that access to the calendar was lost.
+
+        An event that repeats by now counts as deleted, because an edit of it would change dates that the user never saw.
+        """
         place = entry["provider_calendar_id"]
         try:
-            return self.provider.event(place, entry["provider_event_id"])
+            return (self.provider.series if entry["scope"] == "series" else self.provider.event)(place, entry["provider_event_id"])
         except ProviderError as error:
             if error.status not in (404, 410):
                 raise
