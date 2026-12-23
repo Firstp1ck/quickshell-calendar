@@ -91,6 +91,11 @@ function isTime(text) {
     return /^([01]\d|2[0-3]):[0-5]\d$/.test(text)
 }
 
+// The main calendar of a Google account has the address of the account as its name.
+function placeText(calendar, account) {
+    return [...new Set([calendar, account].filter(Boolean))].join("  /  ")
+}
+
 // The helper only knows the months it reads, so it cannot tell a deleted event from one that moved out of them.
 const NOT_FOUND = "This event was deleted or moved to a date far away."
 

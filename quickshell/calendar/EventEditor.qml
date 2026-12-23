@@ -434,8 +434,8 @@ FocusScope {
                     id: calendarPicker
                     objectName: "calendar"
                     Layout.fillWidth: true
-                    options: editor.calendars.map(each => ({value: each.calendar, text: [each.name,
-                        editor.accounts.find(account => account.account === each.account)?.label].filter(Boolean).join("  /  ")}))
+                    options: editor.calendars.map(each => ({value: each.calendar, text: Words.placeText(each.name,
+                        editor.accounts.find(account => account.account === each.account)?.label)}))
                     value: editor.calendar
                     invalid: editor.problemField === "calendar"
                     Accessible.name: "Calendar"

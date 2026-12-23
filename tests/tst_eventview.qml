@@ -40,6 +40,9 @@ Item {
             compare(part("fact-notes").textFormat, Text.PlainText)
             compare(part("fact-guests").text, "2 people invited")
             compare(part("fact-calendar").text, "Home  /  anna@example.com")
+            view.calendarName = "anna@example.com"
+            compare(part("fact-calendar").text, "anna@example.com")
+            view.calendarName = "Home"
             verify(part("time").text.endsWith("19:00 – 22:00"))
             verify(!part("fact-where").visible)
         }

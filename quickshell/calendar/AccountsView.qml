@@ -389,8 +389,8 @@ FocusScope {
                     Picker {
                         objectName: "default-calendar"
                         Layout.fillWidth: true
-                        options: view.writable.map(each => ({value: each.calendar, text: [each.name,
-                            view.accounts.find(account => account.account === each.account).label].join("  /  ")}))
+                        options: view.writable.map(each => ({value: each.calendar, text: Words.placeText(each.name,
+                            view.accounts.find(account => account.account === each.account).label)}))
                         value: options.some(each => each.value === view.settings.default_calendar) ? view.settings.default_calendar : view.defaultCalendar
                         Accessible.name: "New events in"
                         onChosen: value => view.settingChanged("default_calendar", value)

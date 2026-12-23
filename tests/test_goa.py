@@ -32,13 +32,16 @@ class GoaTest(unittest.TestCase):
         return [json.loads(call)[6] for call in calls]
 
     def test_lists_only_calendar_providers_and_allowed_fields(self):
-        write_state(self.state, [account("account_2", "ms_graph", "b@example.com", label="Bea", attention=True),
-                                 account("account_1", calendar_disabled=True), account("account_3", "imap_smtp")])
+        write_state(self.state, [account("account_2", "ms_graph", "b@example.com", label="anna@example.com", attention=True),
+                                 account("account_1", calendar_disabled=True), account("account_3", "imap_smtp"),
+                                 account("account_4", "ms_graph", "1a2b", label="Bea")])
         self.assertEqual(self.goa.accounts(), [
             {"goa_id": "account_1", "provider": "google", "identity": "anna@example.com", "label": "anna@example.com",
              "attention": False, "calendar_on": False},
-            {"goa_id": "account_2", "provider": "ms_graph", "identity": "b@example.com", "label": "Bea",
-             "attention": True, "calendar_on": True}])
+            {"goa_id": "account_2", "provider": "ms_graph", "identity": "b@example.com", "label": "b@example.com",
+             "attention": True, "calendar_on": True},
+            {"goa_id": "account_4", "provider": "ms_graph", "identity": "1a2b", "label": "Bea",
+             "attention": False, "calendar_on": True}])
 
     def test_unreachable_is_an_error_and_not_an_empty_list(self):
         write_state(self.state, [account("account_1")], available=False)
@@ -99,8 +102,8 @@ class GoaTest(unittest.TestCase):
             self.goa.token("account_1")
         except GoaError:
             shown = traceback.format_exc()
-        # The type and label are wrong here, while the reply still holds the client secret.
-        write_state(self.state, [account("account_1", label=3)])
+        # The identity has the wrong type here, while the reply still holds the client secret.
+        write_state(self.state, [account("account_1", identity=3)])
         try:
             self.goa.accounts()
         except GoaError:

@@ -49,8 +49,11 @@ class Goa:
                 if account is None or account["ProviderType"]["data"] not in PROVIDERS:
                     continue
                 read = lambda name, kind: self._typed(account[name]["data"], kind)
+                # GOA can present one account under the address of another. The identity is the address of the sign-in.
+                identity = read("Identity", str)
+                label = identity if "@" in identity else read("PresentationIdentity", str)
                 found.append({"goa_id": read("Id", str), "provider": read("ProviderType", str),
-                              "identity": read("Identity", str), "label": read("PresentationIdentity", str),
+                              "identity": identity, "label": label,
                               "attention": read("AttentionNeeded", bool),
                               "calendar_on": not read("CalendarDisabled", bool)})
             return sorted(found, key=lambda account: account["goa_id"])

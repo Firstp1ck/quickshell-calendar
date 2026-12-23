@@ -233,7 +233,7 @@ FocusScope {
             }
             Fact { name: "Where"; value: view.comparing ? "" : view.event?.location ?? "" }
             Fact { name: "Repeats"; value: view.event ? Words.repeatText(view.event) : "" }
-            Fact { name: "Calendar"; value: [view.calendarName, view.accountLabel].filter(Boolean).join("  /  ") }
+            Fact { name: "Calendar"; value: Words.placeText(view.calendarName, view.accountLabel) }
             Fact { name: "From"; value: view.event?.organizer ?? "" }
             Fact { name: "Guests"; value: view.event?.guests ? Words.count(view.event.guests, "person invited", "people invited") : "" }
             Fact {
