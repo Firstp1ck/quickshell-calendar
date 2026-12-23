@@ -180,7 +180,7 @@ Field: `key`. Opens the event in the browser. The reply has no more fields.
 Changed `reminders` are refused with `invalid` and the field `reminders` when the provider of the calendar cannot store them. Values the user left alone are never checked.
 
 - Each value is a whole number from 0 to 40320, which is four weeks.
-- `google` takes up to five values, and null.
+- `google` takes up to five values, and null, which also replaces the event's own e-mail reminders by the calendar's.
 - `ms_graph` takes one value at most, and null only for a new event. An existing event cannot go back to the calendar's default.
 
 Reply: `key`. The edit is stored when the reply arrives; sending follows by itself, and its result arrives as `changed`. With `scope` `series`, `start_date`, `end_date`, `all_day` and `repeat` must stay as they were.
