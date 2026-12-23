@@ -11,6 +11,8 @@ FloatingWindow {
     implicitHeight: app.theme.window.height
     minimumSize: app.theme.smallestWindow
     color: app.color
+    // An update replaces the files of a running window. Loading them into it fails or loses a draft.
+    Component.onCompleted: Quickshell.watchFiles = false
 
     App {
         id: app

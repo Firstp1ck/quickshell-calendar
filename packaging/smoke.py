@@ -126,9 +126,13 @@ class Smoke:
             with self.started(*option) as (process, output):
                 # The window asks for the accounts only after the helper answered `hello`.
                 wait_for(lambda: self.calls("GetManagedObjects") > before, process, output)
-                time.sleep(1)
+                # An update while the window is open must not load the new files into it.
+                page = self.program / "AccountsView.qml"
+                page.write_text(page.read_text() + "\n")
+                time.sleep(2)
                 assert process.poll() is None, output.read_text()
             text = output.read_text()
+            assert "Reloading" not in text, text
             problems = [line for line in text.splitlines() if (" ERROR" in line or " WARN" in line) and EXPECTED_WARNING not in line]
             assert "Configuration Loaded" in text and not problems, text
 
