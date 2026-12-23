@@ -23,20 +23,23 @@ class Unknown(ValueError):
 # Files, components and lines
 
 class Line:
-    """One content line. Its text stays as it came until it is replaced as a whole."""
+    """One content line. Its text stays as it came until it is replaced as a whole.
+
+    A line with a mistake has no name. It is kept, and otherwise ignored.
+    """
 
     def __init__(self, text):
+        self.text, self.name, self.head, self.value, self.parameters = text, "", "", "", {}
         name = re.match(r"[A-Za-z0-9-]+", text)
         if not name:
-            raise ValueError("not a content line")
-        self.text, self.name = text, name[0].upper()
-        self.parameters, position = {}, name.end()
+            return
+        parameters, position = {}, name.end()
         while found := PARAMETERS.match(text, position):
-            self.parameters[found[1].upper()] = found[2].replace('"', "")
+            parameters[found[1].upper()] = found[2].replace('"', "")
             position = found.end()
-        if text[position:position + 1] != ":":
-            raise ValueError("not a content line")
-        self.head, self.value = text[name.end():position], text[position + 1:]
+        if text[position:position + 1] == ":":
+            self.name, self.parameters = name[0].upper(), parameters
+            self.head, self.value = text[name.end():position], text[position + 1:]
 
 
 class Component:
@@ -535,7 +538,10 @@ class Entry:
 
     @property
     def known(self):
-        """Whether every date can be worked out."""
+        """Whether every date can be worked out, and moved with the others."""
+        if any(line.parameters.get("VALUE", "").upper() == "PERIOD" for line in self.master.all("RDATE")) \
+                or any("RANGE" in part.line("RECURRENCE-ID").parameters for part in self.changed.values()):
+            return False
         try:
             self._rules()
             return True
@@ -678,8 +684,10 @@ class Entry:
             if line.name == "RRULE" and (until := re.search(r"UNTIL=(\d{8}T\d{6})(Z?)", line.value, re.IGNORECASE)):
                 limit = datetime.strptime(until[1], "%Y%m%dT%H%M%S")
                 limit = limit.replace(tzinfo=timezone.utc) if until[2] else limit.replace(tzinfo=zone)
-                limit = (local(limit) + by).replace(tzinfo=zone).astimezone(timezone.utc)
-                self.master.lines[place] = Line(line.text.replace(until[0], f"UNTIL={limit:%Y%m%dT%H%M%SZ}"))
+                wall = local(limit) + by
+                # Only a start without a zone has a limit without one.
+                text = start.at(wall).value() if not start.head else f"{start.at(wall).instant():%Y%m%dT%H%M%SZ}"
+                self.master.lines[place] = Line(line.text.replace(until[0], f"UNTIL={text}"))
         self.master.remove("DURATION")
         self._put_time(self.master, "DTSTART", start.at(new_start))
         self._put_time(self.master, "DTEND", start.at(new_end))

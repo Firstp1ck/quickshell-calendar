@@ -64,9 +64,15 @@ class FileTest(IcalCase):
         self.assertEqual(ical.escape("a\r\nb\x07"), "a\\nb")
 
     def test_broken_files(self):
-        for text in ("", "BEGIN:VCALENDAR", "BEGIN:VCALENDAR\nEND:VEVENT", "SUMMARY:x", ics("no line"), "BEGIN:VCALENDAR\nEND:VCALENDAR"):
+        for text in ("", "BEGIN:VCALENDAR", "BEGIN:VCALENDAR\nEND:VEVENT", "SUMMARY:x", "BEGIN:VCALENDAR\nEND:VCALENDAR"):
             with self.subTest(text), self.assertRaises(ValueError):
                 ical.Entry(text.encode())
+
+
+    def test_a_line_with_a_mistake_is_kept_and_ignored(self):
+        text = ics("UID:1", "DTSTART:20260302T080000Z", "X_ODD:1", "no line", "SUMMARY;x:y", "SUMMARY:Lunch")
+        found = ical.Entry(text.encode())
+        self.assertEqual((found.master.text("SUMMARY"), ical.write(found.calendar)), ("Lunch", text.encode()))
 
 
 class TimeTest(IcalCase):
@@ -183,6 +189,19 @@ class SeriesTest(IcalCase):
         shown = sorted((each.start.stored(), each.end.stored()[11:16], each.component.text("SUMMARY")) for each in found.dates(*MARCH))
         self.assertEqual(shown, [("2026-03-02T09:30:00Z", "11:00", "Daily"), ("2026-03-16T09:30:00Z", "11:00", "Special"),
                                  ("2026-03-24T12:00:00Z", "13:00", "Daily"), ("2026-03-30T08:30:00Z", "10:00", "Daily")])
+
+    def test_the_limit_of_a_moved_series_has_the_form_of_its_start(self):
+        times = {"all_day": False, "starts": "2026-03-27T10:00:00Z", "ends": "2026-03-27T11:00:00Z", "zone": ZONE}
+        for zone, before, after in (("", "20260330T090000", "20260330T110000"), (f";TZID={ZONE}", "20260330T070000Z", "20260330T090000Z")):
+            found = entry("UID:1", f"DTSTART{zone}:20260327T090000", f"RRULE:FREQ=DAILY;UNTIL={before}")
+            found.change_series(times)
+            self.assertEqual(found.master.value("RRULE"), f"FREQ=DAILY;UNTIL={after}")
+            self.assertEqual(len(dates(reread(found))), 4)
+
+    def test_dates_that_a_move_would_change_are_not_editable(self):
+        self.assertFalse(entry(*WEEKLY, "RDATE;VALUE=PERIOD:20260304T080000Z/PT3H").known)
+        self.assertFalse(ical.Entry(ics(*WEEKLY, "END:VEVENT", "BEGIN:VEVENT", "UID:w", "RECURRENCE-ID;RANGE=THISANDFUTURE:20260309T080000Z",
+                                        "DTSTART:20260309T090000Z").encode()).known)
 
     def test_only_a_changed_event_counts_as_a_new_revision(self):
         found = entry("UID:1", "DTSTART:20260302T080000Z", "SEQUENCE:4")

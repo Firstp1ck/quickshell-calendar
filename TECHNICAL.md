@@ -77,7 +77,9 @@ CalDAV was tested with Nextcloud 35 and Radicale. For these accounts:
   not secure". Plain `http` works only for a server on this computer.
 - The server has to accept the password with Basic authentication. Digest does not work.
 - The calendar works out repeating events itself. An event with a rule that it does not
-  know, such as every hour, is view-only and shows only its first date.
+  know, such as every hour, is view-only and shows only its first date. The same goes
+  for a series with a changed date that also counts for all later dates, or with extra
+  dates that have their own length.
 - There is no **Calendar default** for reminders, and no **Open in browser**.
 
 - Switch an account off in the calendar to stop reading it. Its stored events are
