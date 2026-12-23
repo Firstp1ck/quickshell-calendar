@@ -8,6 +8,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "quickshell/calendar"))
 import config
+from locks import Busy, FileLock
 
 
 class ConfigTest(unittest.TestCase):
@@ -27,6 +28,16 @@ class ConfigTest(unittest.TestCase):
         saved = config.save(wanted, revision)
         self.assertEqual(config.load(), (wanted, saved, None))
         self.assertEqual([each.name for each in self.path.parent.iterdir() if "lock" not in each.name], ["config.toml"])
+
+    def test_lock_file_is_private_and_bounded(self):
+        revision = config.load()[1]
+        mask = os.umask(0o022)
+        self.addCleanup(os.umask, mask)
+        config.save(config.Settings(), revision)
+        lock = self.path.parent / ".config.lock"
+        self.assertEqual(lock.stat().st_mode & 0o777, 0o600)
+        with patch.object(config, "LOCK_SECONDS", 0.1), FileLock(lock), self.assertRaises(Busy):
+            config.save(config.Settings(), config.load()[1])
 
     def test_save_refuses_a_file_that_changed(self):
         revision = config.load()[1]

@@ -1,12 +1,14 @@
 """User preferences. Calendar visibility and switched-off accounts belong to the database."""
 from dataclasses import dataclass
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
 import tomllib
+from locks import FileLock
+
+LOCK_SECONDS = 5
 
 
 class ConfigError(ValueError):
@@ -84,8 +86,7 @@ def save(settings, revision):
     content = settings.toml().encode()
     target = config_path()
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (target.parent / ".config.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with FileLock(target.parent / ".config.lock", LOCK_SECONDS):
         if _revision(_read()) != revision:
             raise ConfigChanged("The settings file changed. Check the current settings and save again.")
         staged = None
