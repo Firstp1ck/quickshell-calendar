@@ -6,6 +6,7 @@
     "settings": {"default_calendar": "c9cacbc13649fe73cc941c0f", "first_weekday": "sunday", "background_sync": false},
     "revision": "e3b0c44298fc1c14"
   },
+  "pushes": [{"event": "changed", "what": ["settings", "calendars"]}],
   "reply": {
     "reply": 8,
     "ok": true,

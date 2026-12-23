@@ -53,7 +53,8 @@ class ProtocolTest(unittest.TestCase):
                     if "version" in expected:
                         expected["version"] = __version__
                     with self.subTest(request=fixture["request"]["request"]):
-                        self.assertEqual(json.loads(output.getvalue().splitlines()[-1]), expected)
+                        self.assertEqual([json.loads(line) for line in output.getvalue().splitlines()],
+                                         [*fixture.get("pushes", []), expected])
 
     def test_every_request_and_push_has_a_fixture(self):
         requests = {each["request"]["request"] for each in FIXTURES.values() if "request" in each}
@@ -122,7 +123,7 @@ class ProtocolTest(unittest.TestCase):
             if isinstance(value, list):
                 return set().union(*map(names, value))
             return set(value).union(*map(names, value.values())) if isinstance(value, dict) else set()
-        used = names([[fixture.get(part) for part in ("request", "reply", "push")] for fixture in FIXTURES.values()])
+        used = names([[fixture.get(part) for part in ("request", "reply", "push", "pushes")] for fixture in FIXTURES.values()])
         used |= {fixture["reply"]["code"] for fixture in FIXTURES.values() if "code" in fixture.get("reply", {})}
         used |= set(model.VIEW_ONLY) | set(PROBLEMS)
         source = "".join((ROOT / "quickshell/calendar" / name).read_text() for name in ("store.py", "helper.py", "goa.py"))

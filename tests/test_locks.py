@@ -1,12 +1,15 @@
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "quickshell/calendar"))
+import locks
 from locks import Busy, ReadLock, SendLock
 
 HOLD = """
@@ -51,6 +54,18 @@ class LockTest(unittest.TestCase):
             with self.assertRaises(Busy):
                 SendLock(self.folder, wait=0.2).__enter__()
             self.assertTrue(0.2 <= time.monotonic() - began < 5)
+
+    def test_a_forked_process_does_not_hold_the_lock(self):
+        with SendLock(self.folder) as lock:
+            self.assertTrue(lock.held)
+            with patch.object(locks.os, "getpid", return_value=os.getpid() + 1):
+                self.assertFalse(lock.held)
+
+    def test_a_failing_lock_call_leaks_no_descriptor(self):
+        before = len(os.listdir("/proc/self/fd"))
+        with patch.object(locks.fcntl, "flock", side_effect=OSError), self.assertRaises(OSError):
+            SendLock(self.folder).__enter__()
+        self.assertEqual(len(os.listdir("/proc/self/fd")), before)
 
     def test_lock_is_released_after_an_error(self):
         with self.assertRaises(KeyError), SendLock(self.folder):

@@ -14,7 +14,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "quickshell/calendar")]
 from fake_busctl import CLIENT_SECRET, account, write_state
 from goa import Goa
 from helper import Helper
-from locks import SendLock
+from locks import AccountsLock, SendLock
 import model
 from store import Store
 
@@ -49,10 +49,11 @@ class HelperCase(unittest.TestCase):
     def add_calendars(self):
         self.ask("accounts")
         with Store(self.data) as store:
+            revision = store.account_revision("account_1")
             store.replace_calendars("account_1", [
                 {"provider_calendar_id": "club", "name": "Club", "writable": False, "main": False},
                 {"provider_calendar_id": "extra", "name": "Extra", "writable": True, "main": False},
-                {"provider_calendar_id": "home", "name": "Home", "writable": True, "main": True}])
+                {"provider_calendar_id": "home", "name": "Home", "writable": True, "main": True}], revision)
 
 
 class RequestTest(HelperCase):
@@ -79,6 +80,42 @@ class RequestTest(HelperCase):
             settings = self.ask("save_settings", settings=settings["settings"], revision=settings["revision"])
             self.assertTrue(settings["ok"])
             self.assertEqual(self.ask("calendars")["default_calendar"], model.key("account_1", default))
+
+    def add_events(self, months, *events):
+        """Store a read of the only shown calendar."""
+        home = model.key("account_1", "home")
+        with Store(self.data) as store:
+            for calendar in ("club", "extra"):
+                store.set_calendar_visible(model.key("account_1", calendar), False)
+            store.replace_months(home, months, [
+                model.event(provider_event_id=title, version=starts, title=title, all_day=False, starts=starts, ends=ends, zone="UTC")
+                for title, starts, ends in events], store.calendar_revision(home))
+
+    def range(self, start, end):
+        reply = self.ask("range", generation=1, start=start, end=end)
+        return [each["title"] for each in reply["events"]], reply["coverage"]["complete"]
+
+    def test_events_are_ordered_by_real_time(self):
+        self.add_calendars()
+        self.add_events(["2026-03"], ("A", "2026-03-10T08:00:00Z", "2026-03-10T09:00:00Z"),
+                        ("Z", "2026-03-10T08:00:00Z", "2026-03-10T11:00:00Z"), ("M", "2026-03-10T07:00:00Z", "2026-03-10T07:30:00Z"))
+        self.assertEqual(self.range("2026-03-10", "2026-03-11"), (["M", "Z", "A"], True))
+        # 02:30 to 02:15 is 45 minutes long in the night clocks go back, and 02:30 to 02:45 only 15.
+        self.add_events(["2026-10"], ("Short", "2026-10-25T00:30:00Z", "2026-10-25T00:45:00Z"),
+                        ("Long", "2026-10-25T00:30:00Z", "2026-10-25T01:15:00Z"))
+        self.assertEqual(self.range("2026-10-25", "2026-10-26"), (["Long", "Short"], True))
+
+    def test_days_that_need_reading_again_are_not_complete(self):
+        self.add_calendars()
+        self.add_events(["2026-03", "2026-04"], ("Trip", "2026-03-31T20:00:00Z", "2026-04-01T02:00:00Z"))
+        self.assertEqual(self.range("2026-03-01", "2026-04-01"), (["Trip"], True))
+        self.add_events(["2026-04"], ("Trip", "2026-03-31T21:00:00Z", "2026-04-01T02:00:00Z"))
+        self.assertEqual(self.range("2026-03-01", "2026-04-01"), (["Trip"], False))
+
+    def test_accounts_are_read_by_one_process_at_a_time(self):
+        self.add_calendars()
+        with patch("store.ACCOUNTS_LOCK_SECONDS", 0.1), AccountsLock(self.data, 1):
+            self.assertEqual(self.ask("accounts")["code"], "busy")
 
     def test_visibility_and_switching_off_survive_a_restart(self):
         self.add_calendars()

@@ -18,26 +18,31 @@ class FileLock:
         self.path = Path(path)
         self.wait = wait
         self._fd = None
+        self._pid = None
 
     @property
     def held(self):
-        return self._fd is not None
+        """Whether this process holds the lock; a forked child does not count."""
+        return self._fd is not None and self._pid == os.getpid()
 
     def __enter__(self):
         if self.held:
             raise Busy(f"{self.path.name} is already held")
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
         deadline = time.monotonic() + self.wait
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                self._fd = fd
-                return self
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    os.close(fd)
-                    raise Busy(f"{self.path.name} is held by another process") from None
-                time.sleep(RETRY_SECONDS)
+        try:
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._fd, self._pid = fd, os.getpid()
+                    return self
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise Busy(f"{self.path.name} is held by another process") from None
+                    time.sleep(RETRY_SECONDS)
+        except BaseException:
+            os.close(fd)
+            raise
 
     def __exit__(self, *_):
         os.close(self._fd)
@@ -56,3 +61,10 @@ class ReadLock(FileLock):
 
     def __init__(self, folder, wait=0):
         super().__init__(Path(folder) / "read.lock", wait)
+
+
+class AccountsLock(FileLock):
+    """Held from asking GOA until its answer is stored, so an older list cannot be stored later."""
+
+    def __init__(self, folder, wait=0):
+        super().__init__(Path(folder) / "accounts.lock", wait)

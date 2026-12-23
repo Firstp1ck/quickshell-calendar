@@ -9,17 +9,21 @@ import os
 from pathlib import Path
 import sqlite3
 import model
-from locks import SendLock
+from locks import AccountsLock, SendLock
 
 # White text stays readable on each of these (contrast of at least 4.5:1).
 ACCOUNT_COLORS = ("#0b8043", "#0277bd", "#ad1457", "#b34700", "#3f51b5", "#546e7a", "#7b1fa2", "#5f6b00")
 BUSY_SECONDS = 5
-REMEMBER_DAYS = 30
+ACCOUNTS_LOCK_SECONDS = 25
+SERIES_BUSY = "Another edit of this event or its series is still open. Finish that one first."
 
 _INSTANT = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z"
 _DATE = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
 
 MIGRATIONS = ((
+    # Every revision is a new value of this one counter, so a number is never used twice.
+    "CREATE TABLE counter (id INTEGER PRIMARY KEY CHECK (id = 1), value INTEGER NOT NULL)",
+    "INSERT INTO counter VALUES (1, 0)",
     """CREATE TABLE account (
         id TEXT PRIMARY KEY,
         provider TEXT NOT NULL CHECK (provider IN ('google', 'ms_graph')),
@@ -32,6 +36,7 @@ MIGRATIONS = ((
         attention INTEGER NOT NULL CHECK (attention IN (0, 1)),
         synced_at TEXT,
         problem TEXT,
+        revision INTEGER NOT NULL DEFAULT 0,
         state TEXT NOT NULL GENERATED ALWAYS AS (CASE
             WHEN NOT present THEN 'removed' WHEN NOT calendar_on THEN 'off_in_goa'
             WHEN NOT enabled THEN 'off' ELSE 'active' END) VIRTUAL
@@ -44,7 +49,7 @@ MIGRATIONS = ((
         writable INTEGER NOT NULL CHECK (writable IN (0, 1)),
         main INTEGER NOT NULL CHECK (main IN (0, 1)),
         visible INTEGER NOT NULL DEFAULT 1 CHECK (visible IN (0, 1)),
-        writes INTEGER NOT NULL DEFAULT 0,
+        revision INTEGER NOT NULL DEFAULT 0,
         UNIQUE (account_id, provider_calendar_id)
     )""",
     f"""CREATE TABLE event (
@@ -66,6 +71,7 @@ MIGRATIONS = ((
         guests INTEGER NOT NULL,
         organizer TEXT,
         link TEXT,
+        create_id TEXT,
         UNIQUE (calendar_id, provider_event_id),
         CHECK ((all_day = 0 AND starts GLOB '{_INSTANT}' AND ends GLOB '{_INSTANT}' AND starts <= ends)
             OR (all_day = 1 AND starts GLOB '{_DATE}' AND ends GLOB '{_DATE}' AND starts < ends))
@@ -83,12 +89,12 @@ MIGRATIONS = ((
         stale INTEGER NOT NULL DEFAULT 0 CHECK (stale IN (0, 1)),
         PRIMARY KEY (calendar_id, month)
     ) WITHOUT ROWID""",
-    # `target` and `series` hold one open entry per event and per series.
-    # `sent` is set while a request may have reached the provider.
+    # `target` holds one open entry per event. `sent` is set while a request may have reached the provider.
+    # `needs_send` marks edits of an account that was added again; only the user's Send clears it.
     """CREATE TABLE outbox (
         operation_id TEXT PRIMARY KEY,
         target TEXT NOT NULL UNIQUE,
-        series TEXT UNIQUE,
+        series TEXT,
         account_id TEXT NOT NULL,
         provider TEXT NOT NULL,
         identity TEXT NOT NULL,
@@ -104,7 +110,8 @@ MIGRATIONS = ((
         wanted TEXT,
         sent TEXT,
         then_delete INTEGER NOT NULL DEFAULT 0 CHECK (then_delete IN (0, 1)),
-        state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'held', 'failed', 'conflict')),
+        needs_send INTEGER NOT NULL DEFAULT 0 CHECK (needs_send IN (0, 1)),
+        state TEXT NOT NULL CHECK (state IN ('waiting', 'sending', 'failed', 'conflict')),
         code TEXT,
         message TEXT,
         theirs TEXT,
@@ -115,20 +122,24 @@ MIGRATIONS = ((
         CHECK ((operation = 'create') = (base IS NULL)),
         CHECK ((operation = 'create') = (base_version IS NULL)),
         CHECK ((operation = 'delete') = (wanted IS NULL)),
-        CHECK (state != 'conflict' OR operation != 'create'),
+        CHECK (state != 'conflict' OR (operation != 'create' AND sent IS NULL)),
+        CHECK (sent IS NULL OR (json_valid(sent) AND json_type(sent) = 'object')),
         CHECK (theirs IS NULL OR state = 'conflict'),
         CHECK (then_delete = 0 OR (operation != 'delete' AND sent IS NOT NULL))
     )""",
-    # Accepted operations are remembered so that a repeated Save changes nothing.
+    "CREATE INDEX outbox_series ON outbox (series)",
+    # Accepted operations are kept for good, so that a repeated Save never changes anything.
+    # A confirmed new event also keeps its first version, for an editor that was opened before.
     """CREATE TABLE operation (
         id TEXT PRIMARY KEY,
         target TEXT NOT NULL,
-        accepted_at TEXT NOT NULL
+        confirmed_version TEXT,
+        repeating INTEGER NOT NULL DEFAULT 0 CHECK (repeating IN (0, 1))
     )""",
 ),)
 
-ACTIVE = """EXISTS (SELECT 1 FROM account a WHERE a.id = outbox.account_id AND a.state = 'active'
-    AND a.provider = outbox.provider AND a.identity = outbox.identity)"""
+ACTIVE = "EXISTS (SELECT 1 FROM account WHERE account.id = outbox.account_id AND account.state = 'active')"
+SENDABLE = f"state = 'waiting' AND NOT needs_send AND {ACTIVE}"
 
 
 class StoreError(RuntimeError):
@@ -235,28 +246,66 @@ class Store:
             WHERE present OR EXISTS (SELECT 1 FROM outbox WHERE account_id = account.id)
             ORDER BY present DESC, label, id""")
 
+    def refresh_accounts(self, fetch):
+        """Store what `fetch` returns, GOA's complete list. Return whether anything changed."""
+        with AccountsLock(self.folder, ACCOUNTS_LOCK_SECONDS):
+            return self.apply_accounts(fetch())
+
     def apply_accounts(self, listed):
-        """Store GOA's complete answer. Return whether anything changed."""
+        """Store GOA's complete answer. Return whether anything changed. Use refresh_accounts() for live answers."""
         with self._write():
-            before = self._all("SELECT * FROM account ORDER BY id")
+            before = self._all(self._ACCOUNTS)
             present = {account["account_id"] for account in listed}
             for row in before:
                 if row["id"] not in present:
                     self.db.execute("UPDATE account SET present = 0 WHERE id = ?", (row["id"],))
             for account in listed:
+                self._part_identities(account)
                 self.db.execute("""INSERT INTO account (id, provider, identity, label, color, calendar_on, attention)
                     VALUES (:account_id, :provider, :identity, :label, :color, :calendar_on, :attention)
-                    ON CONFLICT (id) DO UPDATE SET provider = :provider, identity = :identity, label = :label,
-                        calendar_on = :calendar_on, attention = :attention, present = 1""",
-                                {**account, "color": self._account_color(account)})
+                    ON CONFLICT (id) DO UPDATE SET label = :label, calendar_on = :calendar_on,
+                        attention = :attention, present = 1""", {**account, "color": self._account_color(account)})
             self._offer_to_added_accounts()
             # The removed row kept the color; the added account has taken it over.
             self.db.execute("""DELETE FROM account WHERE NOT present
                 AND EXISTS (SELECT 1 FROM account added WHERE added.present
                     AND added.provider = account.provider AND added.identity = account.identity)
                 AND NOT EXISTS (SELECT 1 FROM outbox WHERE account_id = account.id)""")
-            self._drop_inactive_events()
-            return before != self._all("SELECT * FROM account ORDER BY id")
+            after = self._all(self._ACCOUNTS)
+            states = {row["id"]: (row["identity"], row["state"]) for row in before}
+            for row in after:
+                if states.get(row["id"]) != (row["identity"], row["state"]):
+                    self._account_changed(row["id"])
+            return before != after
+
+    _ACCOUNTS = "SELECT id, provider, identity, label, color, attention, state FROM account ORDER BY id"
+
+    def _part_identities(self, account):
+        """When a known GOA ID reports another identity, keep the old one as a removed account of its own."""
+        old = self._one("SELECT * FROM account WHERE id = ?1 AND (provider, identity) != (?2, ?3)",
+                        account["account_id"], account["provider"], account["identity"])
+        if old is None:
+            return
+        parted = f"{old['id']}:{self._next_revision()}"
+        self.db.execute("""INSERT INTO account (id, provider, identity, label, color, present, calendar_on, attention)
+            VALUES (:parted, :provider, :identity, :label, :color, 0, :calendar_on, :attention)""", {**old, "parted": parted})
+        for entry in self._entries("account_id = ?", old["id"]):
+            target, series = self._place(entry, parted)
+            if entry["target"] != self._place(entry)[0]:
+                target = entry["target"]
+            self._move(entry, parted, target, series)
+        self.db.execute("DELETE FROM account WHERE id = ?", (old["id"],))
+
+    def _next_revision(self):
+        return self._one("UPDATE counter SET value = value + 1 RETURNING value")["value"]
+
+    def _account_changed(self, account_id):
+        """Make every read that is still under way outdated, and drop events of an inactive account."""
+        self.db.execute("UPDATE account SET revision = ? WHERE id = ?", (self._next_revision(), account_id))
+        self.db.execute("UPDATE calendar SET revision = ? WHERE account_id = ?", (self._next_revision(), account_id))
+        for table in ("event", "coverage"):
+            self.db.execute(f"""DELETE FROM {table} WHERE calendar_id IN (SELECT calendar.id FROM calendar
+                JOIN account ON account.id = account_id WHERE account.id = ? AND state != 'active')""", (account_id,))
 
     def _account_color(self, account):
         earlier = self._one("""SELECT color FROM account WHERE id = ?1
@@ -268,30 +317,40 @@ class Store:
         return min(ACCOUNT_COLORS, key=used.count)
 
     def _offer_to_added_accounts(self):
-        """Move edits of a removed account to the same account added again, held until the user sends them."""
-        for entry in self._all("SELECT * FROM outbox"):
+        """Move edits of a removed account to the same account added again. The user has to send them.
+
+        An entry in `sending` moves later, once its result is known or recover() found it abandoned.
+        """
+        for entry in self._entries("state != 'sending'"):
             same = self._all("SELECT id FROM account WHERE present AND provider = ? AND identity = ?",
                              entry["provider"], entry["identity"])
             if len(same) != 1 or same[0]["id"] == entry["account_id"]:
                 continue
-            account_id = same[0]["id"]
-            place = (account_id, entry["provider_calendar_id"])
-            target, series = entry["target"], entry["series"]
-            if entry["operation"] != "create":
-                base = json.loads(entry["base"])
-                target = model.key(*place, entry["provider_event_id"])
-                series = self._series_of(place, base, entry["scope"])
-            state = "held" if entry["state"] in ("waiting", "sending") else entry["state"]
-            # An edit already open for the same event in the added account wins.
-            moved = self.db.execute("""UPDATE OR IGNORE outbox SET account_id = ?, target = ?, series = ?, state = ?
-                WHERE operation_id = ?""", (account_id, target, series, state, entry["operation_id"])).rowcount
-            if moved:
-                self.db.execute("UPDATE operation SET target = ? WHERE target = ?", (target, entry["target"]))
+            target, series = self._place(entry, same[0]["id"])
+            if self._collides(entry, target, series):
+                self._update(entry, code="series_busy", message=SERIES_BUSY)
+                continue
+            blocked = entry["code"] == "series_busy" and entry["state"] != "failed"
+            self._update(self._move(entry, same[0]["id"], target, series), needs_send=1,
+                         **({"code": None, "message": None} if blocked else {}))
 
-    def _drop_inactive_events(self):
-        for table in ("event", "coverage"):
-            self.db.execute(f"""DELETE FROM {table} WHERE calendar_id IN (SELECT calendar.id FROM calendar
-                JOIN account ON account.id = account_id WHERE state != 'active')""")
+    def _place(self, entry, account_id=None):
+        """The target and series an entry has in an account, by default its own."""
+        place = (account_id or entry["account_id"], entry["provider_calendar_id"])
+        if entry["operation"] == "create":
+            return entry["operation_id"], None
+        return model.key(*place, entry["provider_event_id"]), self._series_of(place, entry["base"], entry["scope"])
+
+    def _move(self, entry, account_id, target, series):
+        if target != entry["target"]:
+            self.db.execute("UPDATE operation SET target = ? WHERE target = ?", (target, entry["target"]))
+        return self._update(entry, account_id=account_id, target=target, series=series)
+
+    def _collides(self, entry, target, series):
+        """Whether another open entry excludes this one: the same event, or a whole series and one of its dates."""
+        return bool(self._one("""SELECT 1 FROM outbox WHERE operation_id != ?1
+            AND (target = ?2 OR (series = ?3 AND (scope = 'series' OR ?4 = 'series')))""",
+                              entry["operation_id"], target, series, entry["scope"]))
 
     def set_account_enabled(self, account_id, enabled, lock):
         """Switch an account on or off here. The send lock keeps this apart from a running send."""
@@ -300,7 +359,7 @@ class Store:
             found = self.db.execute("UPDATE account SET enabled = ? WHERE id = ? AND present", (enabled, account_id))
             if not found.rowcount:
                 raise Refused("not_found", "This account no longer exists.")
-            self._drop_inactive_events()
+            self._account_changed(account_id)
 
     def record_sync(self, account_id, problem=None):
         """Store the end of a sync pass: its time when it succeeded, otherwise a problem code."""
@@ -314,21 +373,29 @@ class Store:
             FROM calendar JOIN account ON account.id = account_id
             WHERE present ORDER BY label, account_id, main DESC, name, calendar.id""")
 
-    def replace_calendars(self, account_id, listed):
-        """Store the provider's complete calendar list. Visibility and write counters stay."""
+    def account_revision(self, account_id):
+        """Read this before asking for the calendar list, and pass it to replace_calendars()."""
+        row = self._one("SELECT revision FROM account WHERE id = ? AND state = 'active'", account_id)
+        if row is None:
+            raise Outdated("The account is not active.")
+        return row["revision"]
+
+    def replace_calendars(self, account_id, listed, revision):
+        """Store the provider's complete calendar list. Visibility stays. Raise Outdated for an old list."""
         with self._write():
-            if not self._one("SELECT 1 FROM account WHERE id = ? AND state = 'active'", account_id):
-                raise Outdated("The account is not active.")
-            ids = []
+            if self.account_revision(account_id) != revision:
+                raise Outdated("The account changed since this read began.")
+            known = {row["id"] for row in self._all("SELECT id FROM calendar WHERE account_id = ?", account_id)}
             for item in listed:
-                ids.append(model.key(account_id, item["provider_calendar_id"]))
-                self.db.execute("""INSERT INTO calendar (id, account_id, provider_calendar_id, name, writable, main)
-                    VALUES (:id, :account_id, :provider_calendar_id, :name, :writable, :main)
+                calendar_id = model.key(account_id, item["provider_calendar_id"])
+                self.db.execute("""INSERT INTO calendar (id, account_id, provider_calendar_id, name, writable, main, revision)
+                    VALUES (:id, :account_id, :provider_calendar_id, :name, :writable, :main, :revision)
                     ON CONFLICT (id) DO UPDATE SET name = :name, writable = :writable, main = :main""",
-                                {**item, "id": ids[-1], "account_id": account_id})
-            for row in self._all("SELECT id FROM calendar WHERE account_id = ?", account_id):
-                if row["id"] not in ids:
-                    self.db.execute("DELETE FROM calendar WHERE id = ?", (row["id"],))
+                                {**item, "id": calendar_id, "account_id": account_id, "revision": self._next_revision()})
+                known.discard(calendar_id)
+            for calendar_id in known:
+                self.db.execute("DELETE FROM calendar WHERE id = ?", (calendar_id,))
+            self.db.execute("UPDATE account SET revision = ? WHERE id = ?", (self._next_revision(), account_id))
 
     def set_calendar_visible(self, calendar_id, visible):
         with self._write():
@@ -337,41 +404,63 @@ class Store:
 
     # Confirmed events
 
-    def writes(self, calendar_id):
-        """The write counter. Read it before a range is requested and pass it to replace_month."""
-        row = self._one("SELECT writes FROM calendar WHERE id = ?", calendar_id)
+    def calendar_revision(self, calendar_id):
+        """Read this before a range is requested, and pass it to replace_months()."""
+        row = self._one("""SELECT calendar.revision FROM calendar JOIN account ON account.id = account_id
+            WHERE calendar.id = ? AND state = 'active'""", calendar_id)
         if row is None:
-            raise Outdated("The calendar no longer exists.")
-        return row["writes"]
+            raise Outdated("The calendar no longer exists or its account is not active.")
+        return row["revision"]
 
-    def replace_month(self, calendar_id, month, events, writes, read_at=None):
-        """Store one complete read of a month. Raise Outdated when an edit or a switch-off came in between."""
+    def replace_months(self, calendar_id, months, events, revision, read_at=None):
+        """Store one complete read of `months`, everything the provider returned for them.
+
+        Raise Outdated when an edit, a switch-off or another read came in between.
+        """
         with self._write():
-            calendar = self._one("""SELECT account_id, provider_calendar_id, writes FROM calendar
-                JOIN account ON account.id = account_id WHERE calendar.id = ? AND state = 'active'""", calendar_id)
-            if calendar is None or calendar["writes"] != writes:
+            if self.calendar_revision(calendar_id) != revision:
                 raise Outdated("The calendar changed since this read began.")
-            gone = {row["event_key"] for row in self._all("""SELECT event_key FROM event_month
-                JOIN event ON event.key = event_key WHERE calendar_id = ? AND month = ?""", calendar_id, month)}
+            place = self._one("SELECT account_id, provider_calendar_id FROM calendar WHERE id = ?", calendar_id)
+            gone = {row["event_key"] for row in self._all("""SELECT event_key, month FROM event_month
+                JOIN event ON event.key = event_key WHERE calendar_id = ?""", calendar_id) if row["month"] in months}
+            stale = set()
             for event in events:
-                key = model.key(calendar["account_id"], calendar["provider_calendar_id"], event["provider_event_id"])
-                self._put(calendar_id, key, event, [month])
+                inside = [month for month in model.months_of(event) if month in months]
+                if not inside:
+                    continue
+                key = model.key(*place.values(), event["provider_event_id"])
+                stored = self._one("SELECT starts, ends FROM event WHERE key = ?", key)
+                others = self._months(key) - set(months)
+                if stored and (stored["starts"], stored["ends"]) != (event["starts"], event["ends"]):
+                    stale |= others | set(model.months_of(event))
+                self._put(calendar_id, key, event, others.union(inside))
                 gone.discard(key)
             for key in gone:
-                self.db.execute("DELETE FROM event_month WHERE event_key = ? AND month = ?", (key, month))
-                self.db.execute("""UPDATE coverage SET stale = 1 WHERE calendar_id = ?
-                    AND month IN (SELECT month FROM event_month WHERE event_key = ?)""", (calendar_id, key))
-                self.db.execute("""DELETE FROM event WHERE key = ?1
-                    AND NOT EXISTS (SELECT 1 FROM event_month WHERE event_key = ?1)""", (key,))
-            self.db.execute("INSERT OR REPLACE INTO coverage (calendar_id, month, read_at) VALUES (?, ?, ?)",
-                            (calendar_id, month, read_at or model.now()))
+                others = self._months(key) - set(months)
+                stale |= others
+                if others:
+                    self._set_months(key, others)
+                else:
+                    self.db.execute("DELETE FROM event WHERE key = ?", (key,))
+            self.db.executemany("UPDATE coverage SET stale = 1 WHERE calendar_id = ? AND month = ?",
+                                [(calendar_id, month) for month in stale])
+            self.db.executemany("INSERT OR REPLACE INTO coverage (calendar_id, month, read_at) VALUES (?, ?, ?)",
+                                [(calendar_id, month, read_at or model.now()) for month in months])
+            self.db.execute("UPDATE calendar SET revision = ? WHERE id = ?", (self._next_revision(), calendar_id))
 
     def _put(self, calendar_id, key, event, months):
         columns = ("key", "calendar_id", *model.EVENT_FIELDS)
         values = {**event, "key": key, "calendar_id": calendar_id}
         self.db.execute(f"""INSERT INTO event ({", ".join(columns)}) VALUES ({", ".join(":" + c for c in columns)})
             ON CONFLICT (key) DO UPDATE SET {", ".join(f"{c} = :{c}" for c in model.EVENT_FIELDS)}""", values)
-        self.db.executemany("INSERT OR IGNORE INTO event_month VALUES (?, ?)", [(key, month) for month in months])
+        self._set_months(key, months)
+
+    def _months(self, key):
+        return {row["month"] for row in self._all("SELECT month FROM event_month WHERE event_key = ?", key)}
+
+    def _set_months(self, key, months):
+        self.db.execute("DELETE FROM event_month WHERE event_key = ?", (key,))
+        self.db.executemany("INSERT INTO event_month VALUES (?, ?)", [(key, month) for month in months])
 
     def unread(self, months):
         """Shown calendars and months that were never read, or have to be read again."""
@@ -395,7 +484,8 @@ class Store:
             high = (model.date.fromisoformat(end) + 2 * model.DAY).isoformat()
             shown = {row["key"]: self._event(row) for row in self._all(self._EVENTS + """
                 WHERE state = 'active' AND visible AND starts < ? AND ends >= ?""", high, low)}
-            for entry in self._entries():
+            # A single date is drawn after its series, so that its own edit stays visible.
+            for entry in sorted(self._entries(), key=lambda entry: entry["scope"] != "series"):
                 calendar = self._entry_calendar(entry)
                 if calendar["visible"] == 0:
                     continue
@@ -414,7 +504,7 @@ class Store:
     def _coverage(self, months):
         marks = ", ".join("?" * len(months))
         row = self._one(f"""SELECT count(*) AS calendars, sum(months) AS months, min(read_at) AS read_at FROM (
-            SELECT count(month) AS months, min(read_at) AS read_at FROM calendar
+            SELECT count(month) FILTER (WHERE NOT stale) AS months, min(read_at) AS read_at FROM calendar
             JOIN account ON account.id = account_id
             LEFT JOIN coverage ON calendar_id = calendar.id AND month IN ({marks})
             WHERE state = 'active' AND visible GROUP BY calendar.id)""", *months)
@@ -487,8 +577,7 @@ class Store:
     def _is_created(entry, event):
         """Whether a stored event is the one an unconfirmed create made at the provider."""
         same_place = all(event[name] == entry[name] for name in ("account_id", "provider_calendar_id"))
-        return same_place and (event["provider_event_id"] == entry["create_id"]
-                               or all(event[name] == entry["sent"][name] for name in ("title", "starts", "ends")))
+        return same_place and entry["create_id"] in (event["create_id"], event["provider_event_id"], event["series_id"])
 
     # Outbox: what the user asks for
 
@@ -497,8 +586,9 @@ class Store:
         with self._snapshot():
             return [self._over(entry) for entry in self._entries()]
 
-    def _entries(self):
-        return [self._entry(row) for row in self._all("SELECT * FROM outbox ORDER BY created_at, operation_id")]
+    def _entries(self, condition="1", *values):
+        return [self._entry(row) for row in
+                self._all(f"SELECT * FROM outbox WHERE {condition} ORDER BY created_at, operation_id", *values)]
 
     @staticmethod
     def _entry(row):
@@ -534,13 +624,11 @@ class Store:
         return row and row["target"]
 
     def _accept(self, operation_id, target):
-        self.db.execute(f"""DELETE FROM operation WHERE accepted_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now',
-            '-{REMEMBER_DAYS} days') AND id NOT IN (SELECT operation_id FROM outbox)""")
-        self.db.execute("INSERT INTO operation VALUES (?, ?, ?)", (operation_id, target, model.now()))
+        self.db.execute("INSERT INTO operation (id, target) VALUES (?, ?)", (operation_id, target))
 
-    def _count_write(self, entry):
-        self.db.execute("UPDATE calendar SET writes = writes + 1 WHERE account_id = ? AND provider_calendar_id = ?",
-                        (entry["account_id"], entry["provider_calendar_id"]))
+    def _outdate_reads(self, entry):
+        self.db.execute("UPDATE calendar SET revision = ? WHERE account_id = ? AND provider_calendar_id = ?",
+                        (self._next_revision(), entry["account_id"], entry["provider_calendar_id"]))
 
     def queue_create(self, operation_id, calendar_id, wanted):
         """Store a new event. Return its key."""
@@ -552,27 +640,30 @@ class Store:
             self._insert(operation_id, operation_id, place, operation="create", create_id=operation_id, wanted=wanted)
             return operation_id
 
-    def queue_update(self, operation_id, event, changed, scope="event"):
-        """Store changed fields of `event`, as returned by find() and model.as_seen(). Return its key.
+    def queue_update(self, operation_id, key, seen, fields, zone, series=None):
+        """Store what the user changed between `seen`, the event object they opened, and `fields`. Return the key.
 
-        For a whole series, `event` is the series itself with its key and `calendar_id`.
+        For a whole series, `series` is the series as loaded, with its `key` and `calendar_id`.
         """
         with self._write():
             if known := self._accepted(operation_id):
                 return known
-            key = self._follow(event["key"])
+            key = self._follow(key)
             entry = self._entry_at(key)
             if entry and (entry["operation"] == "delete" or entry["then_delete"]):
                 raise Refused("pending_delete", "This event is waiting to be deleted. Discard that first.")
             if entry and entry["state"] == "conflict":
                 raise Refused("conflict_open", "Choose a version of this event first.")
+            base = self._over(entry) if entry else self._opened(key, seen, zone, series)
+            whole = series or entry and entry["scope"] == "series"
+            changed = (model.series_changes if whole else model.changes)(base, seen, fields, zone)
             if "repeat" in changed and not (entry and entry["operation"] == "create" and entry["sent"] is None):
                 raise Refused("repeat_fixed", "The repeat rule of an existing event cannot be changed.")
             self._accept(operation_id, key)
             if entry:
                 self._merge(entry, changed)
             elif changed:
-                self._open(operation_id, key, event, scope, "update", changed)
+                self._open(operation_id, key, base, "series" if series else "event", "update", changed)
             return key
 
     def _merge(self, entry, changed):
@@ -582,44 +673,74 @@ class Store:
             wanted = _without_unchanged(wanted, entry["base"], row)
             if not wanted:
                 self._remove(entry)
-                self._count_write(entry)
+                self._outdate_reads(entry)
                 return
-        state = "waiting" if entry["state"] == "failed" else entry["state"]
-        self._update(entry, wanted=wanted, state=state, code=None, message=None)
-        self._count_write(entry)
+        self._update(self._retry(entry), wanted=wanted)
+        self._outdate_reads(entry)
 
-    def queue_delete(self, operation_id, event, scope="event"):
+    def _retry(self, entry):
+        """Let a failed entry go again, unless another open edit still excludes it."""
+        if entry["state"] != "failed":
+            return self._update(entry, code=None, message=None)
+        target, series = self._place(entry)
+        if self._collides(entry, target, series):
+            return self._update(entry, code="series_busy", message=SERIES_BUSY)
+        entry = self._move(entry, entry["account_id"], target, series)
+        return self._update(entry, state="waiting", code=None, message=None)
+
+    def queue_delete(self, operation_id, key, seen, zone, series=None):
         """Store a delete. A new event that was never sent just goes away. Return the event's key."""
         with self._write():
             if known := self._accepted(operation_id):
                 return known
-            key = self._follow(event["key"])
+            key = self._follow(key)
             entry = self._entry_at(key)
             if entry and entry["state"] == "conflict":
                 raise Refused("conflict_open", "Choose a version of this event first.")
-            self._accept(operation_id, key)
             if entry is None:
-                self._open(operation_id, key, event, scope, "delete", None)
+                base = self._opened(key, seen, zone, series)
+                self._accept(operation_id, key)
+                self._open(operation_id, key, base, "series" if series else "event", "delete", None)
                 return key
-            state = "waiting" if entry["state"] == "failed" else entry["state"]
-            if entry["operation"] == "delete":
-                self._update(entry, state=state, code=None, message=None)
-            elif entry["sent"] is not None:
-                self._update(entry, state=state, then_delete=1, code=None, message=None)
-            elif entry["operation"] == "create":
+            self._accept(operation_id, key)
+            self._outdate_reads(entry)
+            if entry["operation"] == "create" and entry["sent"] is None:
                 self._remove(entry)
-            else:
-                self._update(entry, state=state, operation="delete", wanted=None, code=None, message=None)
-            self._count_write(entry)
+                return key
+            entry = self._retry(entry)
+            if entry["operation"] != "delete":
+                self._update(entry, **({"then_delete": 1} if entry["sent"] is not None
+                                       else {"operation": "delete", "wanted": None}))
             return key
 
+    def _opened(self, key, seen, zone, series):
+        """The event the user opened, with the version they saw, never a newer one they did not see."""
+        version = seen.get("version") if isinstance(seen, dict) else None
+        if not isinstance(version, str):
+            raise model.Invalid(None, "The opened event is incomplete.")
+        if series:
+            if series["version"] != version:
+                raise Refused("changed_again", "The series changed. Open it again.")
+            return series
+        # An event is stored under its own key; only a confirmed new event has a receipt with a version.
+        receipt = self._one("SELECT * FROM operation WHERE target = ? AND confirmed_version IS NOT NULL", key)
+        if version == "" and receipt and receipt["repeating"]:
+            raise Refused("changed_again", "The new series was saved in the meantime. Open one of its dates again.")
+        row = self._one(self._EVENTS + " WHERE key = ?", key)
+        if row is None:
+            raise Refused("not_found", "This event no longer exists.")
+        stored = self._event(row)
+        if version == stored["version"]:
+            return stored
+        if version == "" and not receipt:
+            raise Refused("changed_again", "This event was saved in the meantime. Open it again.")
+        if stored["view_only"]:
+            raise Refused("view_only", model.VIEW_ONLY[stored["view_only"]])
+        base = model.as_seen(stored, seen, zone, version or receipt["confirmed_version"])
+        return {**base, "calendar_id": stored["calendar_id"],
+                "notes_view_only": stored["notes_view_only"] or base["notes_view_only"]}
+
     def _open(self, operation_id, key, event, scope, operation, wanted):
-        if not event["provider_event_id"]:
-            # The new event was sent while the editor was open.
-            row = self._one(self._EVENTS + " WHERE key = ?", key)
-            if row is None:
-                raise Refused("not_found", "This event no longer exists.")
-            event = self._event(row)
         place = self._writable(event["calendar_id"])
         if event["view_only"]:
             raise Refused("view_only", model.VIEW_ONLY[event["view_only"]])
@@ -627,8 +748,8 @@ class Store:
             raise Refused("view_only", model.VIEW_ONLY[event["notes_view_only"]])
         base = {name: event[name] for name in model.EVENT_FIELDS}
         series = self._series_of((place["account_id"], place["provider_calendar_id"]), base, scope)
-        if series and self._one("SELECT 1 FROM outbox WHERE series = ?", series):
-            raise Refused("series_busy", "Another change of this series is still open.")
+        if self._collides({"operation_id": operation_id, "scope": scope}, key, series):
+            raise Refused("series_busy", SERIES_BUSY)
         self._insert(operation_id, key, place, operation=operation, scope=scope, series=series, wanted=wanted,
                      provider_event_id=base["provider_event_id"], base=base, base_version=base["version"])
 
@@ -658,7 +779,7 @@ class Store:
                 entry[name] = json.dumps(entry[name], ensure_ascii=False)
         self.db.execute(f"INSERT INTO outbox ({', '.join(entry)}) VALUES ({', '.join('?' * len(entry))})",
                         tuple(entry.values()))
-        self._count_write(entry)
+        self._outdate_reads(entry)
 
     def resolve(self, operation_id, choice, shown_version, new_operation_id=None):
         """Apply the user's choice to exactly the version they saw. None means the event was deleted elsewhere."""
@@ -676,7 +797,7 @@ class Store:
             wanted = entry["wanted"]
             if choice == "keep_mine":
                 wanted = _without_unchanged(wanted, theirs, theirs)
-            self._count_write(entry)
+            self._outdate_reads(entry)
             if choice == "keep_theirs" or wanted == {}:
                 self._remove(entry)
             elif choice == "create_again":
@@ -697,24 +818,39 @@ class Store:
             entry = self._entry_of(operation_id)
             if entry:
                 self._remove(entry)
-                self._count_write(entry)
+                self._outdate_reads(entry)
 
     def allow_send(self, operation_ids):
-        """The user pressed Send on held or failed edits."""
+        """The user pressed Send on held or failed edits. An excluded one stays failed and says why."""
         with self._write():
-            self.db.executemany("""UPDATE outbox SET state = 'waiting', code = NULL, message = NULL
-                WHERE operation_id = ? AND state IN ('held', 'failed')""", [(each,) for each in operation_ids])
+            for operation_id in operation_ids:
+                entry = self._entry_of(operation_id)
+                if entry and entry["state"] in ("waiting", "failed"):
+                    self._update(self._retry(entry), needs_send=0)
 
-    # Outbox: what the sender reports. A `sending` entry without a sender is left over from a crash.
+    # Outbox: what the sender reports. Everything here needs the send lock, held since recover().
 
-    @staticmethod
-    def _need(lock):
-        if not isinstance(lock, SendLock) or not lock.held:
-            raise RuntimeError("The send lock is not held")
+    def _need(self, lock):
+        if not isinstance(lock, SendLock) or not lock.held or lock.path.parent.resolve() != self.folder.resolve():
+            raise RuntimeError("The send lock of this folder is not held")
+
+    def _sending(self, operation_id, lock):
+        """The claimed entry, or None when the user removed it before anything was sent."""
+        self._need(lock)
+        entry = self._entry_of(operation_id)
+        if entry and entry["state"] != "sending":
+            raise RuntimeError("The entry is not claimed")
+        return entry
+
+    def recover(self, lock):
+        """Take back entries left in `sending` by a crash. Call it first in every send pass."""
+        self._need(lock)
+        with self._write():
+            self.db.execute("UPDATE outbox SET state = 'waiting' WHERE state = 'sending'")
 
     def sendable(self):
         return [row["operation_id"] for row in self._all(f"""SELECT operation_id FROM outbox
-            WHERE state IN ('waiting', 'sending') AND {ACTIVE} ORDER BY created_at, operation_id""")]
+            WHERE {SENDABLE} ORDER BY created_at, operation_id""")]
 
     def claim(self, operation_id, lock):
         """Mark an entry as being sent. Return None when it is gone or may not be sent.
@@ -724,77 +860,77 @@ class Store:
         self._need(lock)
         with self._write():
             claimed = self.db.execute(f"""UPDATE outbox SET state = 'sending', code = NULL, message = NULL
-                WHERE operation_id = ? AND state IN ('waiting', 'sending') AND {ACTIVE}""", (operation_id,))
+                WHERE operation_id = ? AND {SENDABLE}""", (operation_id,))
             return self._entry_of(operation_id) if claimed.rowcount else None
 
-    def record_sent(self, operation_id):
+    def record_sent(self, operation_id, lock):
         """Store the fields about to leave and return the entry to send, or None when nothing may be sent."""
         with self._write():
-            entry = self._entry_of(operation_id)
+            entry = self._sending(operation_id, lock)
             if entry and entry["sent"] is not None:
                 raise RuntimeError("An earlier request has to be checked first")
             recorded = self.db.execute(f"""UPDATE outbox SET sent = coalesce(wanted, '{{}}')
-                WHERE operation_id = ? AND state = 'sending' AND {ACTIVE}""", (operation_id,))
+                WHERE operation_id = ? AND {ACTIVE}""", (operation_id,))
             return self._entry_of(operation_id) if recorded.rowcount else None
 
-    def not_applied(self, operation_id, found=None):
+    def not_applied(self, operation_id, lock, found=None):
         """The last request changed nothing. `found` is the current event when only its version moved.
 
         Return the entry, or None when nothing is left to send.
         """
         with self._write():
-            entry = self._entry_of(operation_id)
-            if entry is None:
-                return None
-            entry = self._settle_delete(self._update(entry, sent=None, then_delete=0), entry["then_delete"])
+            entry = self._unsent(self._sending(operation_id, lock))
             if entry and found:
                 entry = self._update(entry, base=found, base_version=found["version"])
             return entry
 
-    def _settle_delete(self, entry, then_delete):
-        """Turn an entry that did not reach the provider into the delete the user asked for meanwhile."""
+    def _unsent(self, entry):
+        """Clear the attempt, and turn the entry into the delete the user asked for meanwhile."""
+        if entry is None:
+            return None
+        then_delete = entry["then_delete"]
+        entry = self._update(entry, sent=None, then_delete=0)
         if not then_delete:
             return entry
         if entry["operation"] == "create":
             self._remove(entry)
-            self._count_write(entry)
+            self._outdate_reads(entry)
             return None
         return self._update(entry, operation="delete", wanted=None)
 
-    def try_later(self, operation_id, code, message):
+    def try_later(self, operation_id, lock, code, message):
         """A temporary problem. The request may have arrived, so `sent` stays."""
         with self._write():
-            self.db.execute("""UPDATE outbox SET state = 'waiting', code = ?, message = ?
-                WHERE operation_id = ? AND state = 'sending'""", (code, message, operation_id))
+            entry = self._sending(operation_id, lock)
+            if entry:
+                self._update(entry, state="waiting", code=code, message=message)
 
-    def fail(self, operation_id, code, message, unclear=False):
+    def fail(self, operation_id, lock, code, message, unclear=False):
         """The provider refused the edit, or a check gave no clear answer. Only the user can send it again."""
         with self._write():
-            entry = self._entry_of(operation_id)
+            entry = self._sending(operation_id, lock)
             if entry is None:
                 return
-            if not unclear:
-                then_delete = entry["then_delete"]
-                entry = self._settle_delete(self._update(entry, sent=None, then_delete=0), then_delete)
-                if then_delete:
-                    # The refused fields no longer matter; the delete has not been tried yet.
-                    if entry and entry["state"] == "sending":
-                        self._update(entry, state="waiting")
-                    return
-            self._update(entry, state="failed", code=code, message=message)
+            if entry["then_delete"] and not unclear:
+                # The refused fields no longer matter; the delete has not been tried yet.
+                entry = self._unsent(entry)
+                if entry:
+                    self._update(entry, state="waiting")
+                return
+            self._update(entry if unclear else self._unsent(entry), state="failed", code=code, message=message)
 
-    def finish(self, operation_id, event=None):
+    def finish(self, operation_id, lock, event=None):
         """The provider applied the edit. `event` is its answer; None for a delete.
 
         Edits made while sending become an update or a delete based on the answer.
         """
         with self._write():
-            entry = self._entry_of(operation_id)
+            entry = self._sending(operation_id, lock)
             if entry is None:
                 return
             calendar = self._entry_calendar(entry)
             calendar_id = calendar["id"] if calendar["state"] == "active" else None
-            self._count_write(entry)
+            self._outdate_reads(entry)
             self._remove(entry)
             if entry["operation"] == "delete":
                 self._forget(calendar_id, entry)
@@ -808,20 +944,31 @@ class Store:
                 self.db.execute("UPDATE coverage SET stale = 1 WHERE calendar_id = ?", (calendar_id,))
             elif calendar_id:
                 self._put(calendar_id, key, event, model.months_of(event))
-            self.db.execute("UPDATE operation SET target = ? WHERE target = ?", (key, entry["target"]))
+            if entry["operation"] == "create":
+                self.db.execute("""UPDATE operation SET target = ?, confirmed_version = ?, repeating = ?
+                    WHERE target = ?""", (key, event["version"], repeating, entry["target"]))
             later = {name: value for name, value in entry["wanted"].items() if value != sent.get(name)}
             if any(name in later for name in model.TIMES):
                 later.update({name: entry["wanted"][name] for name in model.TIMES})
-            if not later and not entry["then_delete"]:
-                return
-            scope = "series" if repeating else "event"
-            follow = {name: entry[name] for name in ("account_id", "provider", "identity", "account_label",
-                                                    "provider_calendar_id", "calendar_name", "created_at")}
-            state = "held" if entry["state"] == "held" else "waiting"
-            self._insert(operation_id, key, follow, scope=scope, state=state,
-                         operation="delete" if entry["then_delete"] else "update",
-                         wanted=None if entry["then_delete"] else later, series=self._series_of(place, event, scope),
-                         provider_event_id=event["provider_event_id"], base=event, base_version=event["version"])
+            if later or entry["then_delete"]:
+                self._follow_up(entry, key, event, "series" if repeating else "event", later)
+
+    def _follow_up(self, entry, key, event, scope, later):
+        """Queue what the user changed while the entry was being sent."""
+        place = {name: entry[name] for name in ("account_id", "provider", "identity", "account_label",
+                                                "provider_calendar_id", "calendar_name", "created_at", "needs_send")}
+        series = self._series_of((entry["account_id"], entry["provider_calendar_id"]), event, scope)
+        blocked = {}
+        if self._collides({**entry, "scope": scope}, key, series):
+            # Both edits stay. This one waits, under its own key when the event already has an entry.
+            blocked = {"state": "failed", "code": "series_busy", "message": SERIES_BUSY}
+            if self._entry_at(key):
+                key = entry["operation_id"]
+                self.db.execute("UPDATE operation SET target = id WHERE id = ?", (key,))
+        self._insert(entry["operation_id"], key, place, scope=scope, series=series,
+                     operation="delete" if entry["then_delete"] else "update",
+                     wanted=None if entry["then_delete"] else later, provider_event_id=event["provider_event_id"],
+                     base=event, base_version=event["version"], **blocked)
 
     def _forget(self, calendar_id, entry):
         if entry["scope"] == "series":
@@ -829,17 +976,13 @@ class Store:
                             (calendar_id, entry["provider_event_id"]))
         self.db.execute("DELETE FROM event WHERE key = ?", (entry["target"],))
 
-    def conflict(self, operation_id, theirs):
+    def conflict(self, operation_id, lock, theirs):
         """The event changed elsewhere. `theirs` is the version found, or None when it was deleted."""
         with self._write():
-            entry = self._entry_of(operation_id)
+            entry = self._unsent(self._sending(operation_id, lock))
             if entry is None:
                 return
-            then_delete = entry["then_delete"]
-            entry = self._settle_delete(self._update(entry, sent=None, then_delete=0), then_delete)
-            if entry is None:
-                return
-            self._count_write(entry)
+            self._outdate_reads(entry)
             calendar = self._entry_calendar(entry)
             if theirs is None:
                 self._forget(calendar["id"], entry)
