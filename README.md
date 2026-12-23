@@ -274,6 +274,11 @@ scratchpad, the calendar slides in from the top, and a second click hides it.
    lazy = true
    ```
 
+   The window appears in the middle of the screen, below the bar. If your module is at the
+   right end of the bar, use `animation = "fromTopRight"` and a `margin` of 47, or
+   `"fromTopLeft"` at the left end. For an exact place, add the distance from the left and
+   the top of the screen, for example `position = "1694px 47px"`.
+
 3. In the Waybar module, change `on-click` to `"pypr toggle calendar"`. If you added the
    menu, change `calendar` in `menu-actions` too.
 4. Run `pypr reload`, then reload Waybar as above.
