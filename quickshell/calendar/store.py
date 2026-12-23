@@ -307,7 +307,8 @@ class Store:
         with self._write():
             day = model.date.fromisoformat(model.local_times(event, zone)["start_date"])
             names = self._names(event)
-            same = [each for each in self.upcoming(day.isoformat(), (day + model.DAY).isoformat(), zone)
+            # The days beside it cover clocks that go back over midnight.
+            same = [each for each in self.upcoming((day - model.DAY).isoformat(), (day + 2 * model.DAY).isoformat(), zone)
                     if each["starts"] == event["starts"] and names & self._names(each)]
             if not same:
                 return None

@@ -139,10 +139,23 @@ class InstallTest(DeploymentCase):
 
     def test_leftovers_of_an_interrupted_install_are_removed(self):
         with patch.object(deployment.shutil, "copy2", side_effect=KeyboardInterrupt), \
-                patch.object(deployment.shutil, "rmtree"), self.assertRaises(KeyboardInterrupt):
+                patch.object(deployment, "_remove_staging"), self.assertRaises(KeyboardInterrupt):
             install_app()
         self.assertEqual(len(list(self.folder.glob(".app-*"))), 1)
         install_app()
+        self.assertEqual(list(self.folder.glob(".app-*")), [])
+
+    def test_an_interrupted_removal_can_be_finished(self):
+        install_app()
+
+        def interrupted(folder):
+            # The worst order: the marker of the folder goes first.
+            (Path(folder) / deployment.FOLDER_MARKER).unlink()
+            raise KeyboardInterrupt
+        with patch.object(deployment.shutil, "rmtree", interrupted), self.assertRaises(KeyboardInterrupt):
+            uninstall_app()
+        self.assertEqual(len(list(self.folder.glob(".app-*"))), 1)
+        uninstall_app()
         self.assertEqual(list(self.folder.glob(".app-*")), [])
 
     def test_uninstall_leaves_files_that_were_replaced_since(self):

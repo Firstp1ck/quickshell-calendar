@@ -72,11 +72,22 @@ def _owned_folder(path):
     return path.is_dir() and not path.is_symlink() and _owned(path / FOLDER_MARKER)
 
 
+def _remove_staging(staged):
+    """The marker goes last, so that an interrupted removal can be finished later."""
+    for path in staged.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        elif path.name != FOLDER_MARKER:
+            path.unlink()
+    (staged / FOLDER_MARKER).unlink()
+    staged.rmdir()
+
+
 def _staging(root):
     """A new folder of our own, after removing those an interrupted run left behind."""
     for left in root.glob(".app-*"):
         if _owned_folder(left):
-            shutil.rmtree(left)
+            _remove_staging(left)
     staged = Path(tempfile.mkdtemp(prefix=".app-", dir=root))
     _write(staged / FOLDER_MARKER, MARKER)
     return staged
@@ -244,7 +255,7 @@ def _install_program(root, source):
             target.rename(staged / "old")
         (staged / "new").rename(target)
     finally:
-        shutil.rmtree(staged)
+        _remove_staging(staged)
     return command
 
 
@@ -295,7 +306,7 @@ def uninstall_app():
         program.rename(staged / "old")
     elif _exists(program):
         problems.append(f"This folder belongs to something else and was kept: {program}")
-    shutil.rmtree(staged)
+    _remove_staging(staged)
     (data_folder() / ".installed").unlink()
     return problems
 

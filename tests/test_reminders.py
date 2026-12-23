@@ -11,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from outside import OutsideCase, ROOT, SendLock, Store, ZONE, event, local, new_event, operation
 import config
+import model
 from reminders import Desktop, NotificationError, remind, run
 
 NOON = ("2026-03-10T11:00:00Z", "2026-03-10T12:00:00Z")
@@ -103,6 +104,14 @@ class DueTest(ReminderCase):
         self.assertEqual(self.at("2026-03-28T20:00"), ["Lunch"])
         self.assertEqual(self.at("2026-03-29T09:59"), [])
         self.assertEqual(self.at("2026-03-29T10:00"), ["Trip"])
+
+    def test_the_hour_before_midnight_that_repeats(self):
+        # In 2009 the clocks of Newfoundland went from 00:01 on November 1 back to 23:01 on October 31.
+        self.seed(event("e1", "2009-11-01T03:00:00Z", "2009-11-01T04:00:00Z", reminders=[0]), months=("2009-10", "2009-11"))
+        zone = "America/St_Johns"
+        now = model.instant("2009-11-01T03:00:00Z").astimezone(model.zone_info(zone))
+        remind(self.folder, self.desktop, now, zone)
+        self.assertEqual(len(self.desktop.shown), 1)
 
     def test_four_weeks_before(self):
         self.seed(event("e1", *NOON, reminders=[40320]))
