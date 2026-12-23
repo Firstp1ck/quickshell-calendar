@@ -9,6 +9,7 @@ import sys
 import time
 from agenda import local_now, plain, title
 import config
+from helper import same_events
 from hostenv import host_environment
 import model
 from store import DATABASE, Store, StoreError, data_folder
@@ -89,20 +90,22 @@ def text(event, now, zone):
 
 
 def remind(folder, desktop, now, zone):
-    """Show what is due now. Several due times of one event make one notification."""
+    """Show what is due now. Several due times of one event, also in several calendars, make one notification."""
     if not (folder / DATABASE).exists() or not config.load()[0].reminders:
         return
     # One more day on each side covers clock changes.
     first, end = (now - AFTER - LATE).date() - model.DAY, (now + BEFORE).date() + 2 * model.DAY
     with Store(folder) as store:
         events = store.upcoming(first.isoformat(), end.isoformat(), zone)
-        waiting = [(event, minutes) for event in events if (minutes := store.unclaimed(event, due(event, now, zone)))]
+        groups = [[(event, minutes) for event in group if (minutes := due(event, now, zone))]
+                  for group in same_events(events, join_edited=True)]
+        waiting = [copies for copies in groups if any(store.unclaimed(*copy) for copy in copies)]
         if not waiting:
             return
         # Without a service nothing is claimed, so a reminder waits for a desktop that is still starting.
         markup = desktop.markup()
-        for event, minutes in sorted(waiting, key=lambda each: start_of(each[0], zone)):
-            current = store.claim_reminders(event, minutes, zone, (first - model.DAY).isoformat())
+        for copies in sorted(waiting, key=lambda each: start_of(each[0][0], zone)):
+            current = store.claim_reminders(copies, zone, (first - model.DAY).isoformat())
             if current:
                 try:
                     desktop.show(title(current), text(current, now, zone), markup)

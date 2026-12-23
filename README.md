@@ -115,7 +115,7 @@ see both versions and pick one. See
 
 The editor sets the reminder of each event. **Calendar default** uses the
 reminders of your Google calendar or Outlook. An installed calendar shows reminders
-also while the window is closed. <!-- check in wave 6 -->
+also while the window is closed. The same event in several calendars reminds once.
 
 ![Accounts, their calendars and the settings](docs/images/accounts.png)
 

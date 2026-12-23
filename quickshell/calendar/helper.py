@@ -93,16 +93,16 @@ def event_order(event, zone):
     return first["start_date"], not event["all_day"], first["start_time"] or "", -length, event["title"], event["key"]
 
 
-def same_events(events):
+def same_events(events, join_edited=False):
     """Group the events with the same title and times in different calendars, in the order of `events`.
 
     The first of a group stands for all: one that can be changed if there is one, otherwise always from the same
-    calendar. An event with an open edit stays alone, so that its state is not hidden.
+    calendar. An event with an open edit stays alone, so that its state is not hidden, except with `join_edited`.
     """
     groups, found = [], {}
     for event in events:
         name = " ".join(event["title"].split()).casefold()
-        if event["entry"] or not name:
+        if event["entry"] and not join_edited or not name:
             groups.append([event])
             continue
         alike = found.setdefault((name, event["all_day"], event["starts"], event["ends"]), [])

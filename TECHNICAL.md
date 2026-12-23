@@ -80,7 +80,7 @@ in the calendar. You can add any number of accounts. Each one gets its own color
 ## Sync and offline use
 
 An installed calendar syncs every 15 minutes through the systemd timer
-`quickshell-calendar-sync.timer`. <!-- check in wave 6 --> While the window is active,
+`quickshell-calendar-sync.timer`. While the window is active,
 it syncs every five minutes, and when you return to it after more than two minutes.
 
 A sync covers the previous month to six months ahead. Other months are read when you
@@ -122,11 +122,13 @@ Know these limits before you edit:
 ## Reminders
 
 The service `quickshell-calendar-reminders.service` checks for reminders each full
-minute and shows them with `notify-send`. <!-- check in wave 6 --> It reads only the
+minute and shows them with `notify-send`. It reads only the
 stored events, so a reminder that you change on your phone counts after the next sync.
 
 - After sleep or a late start, a missed reminder still appears if the event has not
   started, or started less than 15 minutes ago.
+- The same event in several calendars reminds once. Reminders set to different times
+  still appear at each time.
 - **Calendar default** on a new event gives no reminder until the event was sent,
   because the provider decides it.
 - Google's e-mail reminders are sent by Google and are not shown here. They stay when

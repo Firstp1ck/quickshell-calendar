@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from outside import OutsideCase, ROOT, SendLock, Store, ZONE, event, local, new_event, operation
+from outside import OutsideCase, ROOT, SendLock, Store, TEAM, ZONE, event, local, new_event, operation
 import config
 import model
 from reminders import Desktop, NotificationError, remind, run
@@ -72,6 +72,37 @@ class DueTest(ReminderCase):
         self.assertEqual(self.at("2026-03-10T11:35"), ["Lunch"])
         self.assertEqual(self.at("2026-03-10T11:49"), [])
         self.assertEqual(self.at("2026-03-10T11:50"), ["Lunch"])
+
+    def test_the_same_event_in_two_calendars_reminds_once(self):
+        self.seed(event("e1", *NOON, reminders=[10]))
+        self.seed(event("e1", *NOON, location="Bern", reminders=[10, 5]), calendar=TEAM)
+        self.assertEqual(self.at("2026-03-10T11:50"), ["Lunch"])
+        self.assertEqual(self.desktop.shown[0][1], "12:00\nBern")
+        # The one that is left does not repeat it, but keeps a time of its own.
+        self.seed(calendar=TEAM)
+        self.assertEqual(self.at("2026-03-10T11:51"), [])
+        self.seed(event("e1", *NOON, reminders=[10, 5]), calendar=TEAM)
+        self.assertEqual(self.at("2026-03-10T11:55"), ["Lunch"])
+        self.assertEqual(self.at("2026-03-10T11:56"), [])
+
+    def test_a_copy_that_arrives_later_does_not_repeat_the_reminder(self):
+        self.seed(event("e1", *NOON, reminders=[10]))
+        self.assertEqual(self.at("2026-03-10T11:50"), ["Lunch"])
+        self.seed(event("e1", *NOON, reminders=[10]), calendar=TEAM)
+        self.assertEqual(self.at("2026-03-10T11:51"), [])
+        self.seed()
+        self.assertEqual(self.at("2026-03-10T11:52"), [])
+
+    def test_an_open_edit_does_not_split_the_reminder(self):
+        self.seed(event("e1", *NOON, reminders=[10]))
+        self.seed(event("e1", *NOON, reminders=[10]), calendar=TEAM)
+        self.update(1, "e1", location="Bern")
+        self.assertEqual(self.at("2026-03-10T11:50"), ["Lunch"])
+
+    def test_events_that_differ_each_remind(self):
+        self.seed(event("e1", *NOON, reminders=[10]), event("e2", *NOON, reminders=[10]))
+        self.seed(event("e3", *NOON, "Call", reminders=[10]), calendar=TEAM)
+        self.assertEqual(sorted(self.at("2026-03-10T11:50")), ["Call", "Lunch", "Lunch"])
 
     def test_a_reminder_after_the_start(self):
         self.seed(event("e1", *NOON, reminders=[-60]))
@@ -173,7 +204,7 @@ class ClaimTest(ReminderCase):
                 "with Store(sys.argv[2]) as store:\n"
                 f"    event, = store.upcoming('2026-03-10', '2026-03-11', '{ZONE}')\n"
                 "    unclaimed = store.unclaimed(event, [10]); print('ready', flush=True); sys.stdin.readline()\n"
-                f"    print(unclaimed, bool(store.claim_reminders(event, [10], '{ZONE}', '2026-03-01')))\n")
+                f"    print(unclaimed, bool(store.claim_reminders([(event, [10])], '{ZONE}', '2026-03-01')))\n")
         processes = [subprocess.Popen([sys.executable, "-c", code, str(ROOT / "quickshell/calendar"), str(self.folder)],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(2)]
         for process in processes:

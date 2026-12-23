@@ -312,26 +312,37 @@ class Store:
         marks = ", ".join("?" * len(keys))
         return keys | {row["id"] for row in self._all(f"SELECT id FROM operation WHERE target IN ({marks})", *keys)}
 
-    def claim_reminders(self, event, minutes, zone, forget_before):
+    def claim_reminders(self, copies, zone, forget_before):
         """Mark due reminders as shown. Return the event as it is now, or None when there is nothing to show.
 
-        `event` was read earlier, so whether it still takes place at this time is checked again here.
+        `copies` has pairs of an event and its due minutes: the same event in different calendars. A time that was
+        shown for one of them counts for all. They were read earlier, so whether each still takes place at this time
+        is checked again here.
         """
         with self._write():
-            day = model.date.fromisoformat(model.local_times(event, zone)["start_date"])
-            names = self._names(event)
-            # The days beside it cover clocks that go back over midnight.
-            same = [each for each in self.upcoming((day - model.DAY).isoformat(), (day + 2 * model.DAY).isoformat(), zone)
-                    if each["starts"] == event["starts"] and names & self._names(each)]
-            if not same:
-                return None
-            # Two dates of one series can start together; then the key decides.
-            current = next((each for each in same if each["key"] == event["key"]), same[0])
-            claimed = self.unclaimed(current, [each for each in minutes if each in (current["reminders"] or ())])
+            found, shown = [], set()
+            for event, minutes in copies:
+                current = self._current(event, zone)
+                if current:
+                    due = [each for each in minutes if each in (current["reminders"] or ())]
+                    left = self.unclaimed(current, due)
+                    shown |= set(due) - set(left)
+                    found.append((current, left))
             self.db.executemany("INSERT INTO reminded VALUES (?, ?, ?)",
-                                [(current["key"], current["starts"], each) for each in claimed])
+                                [(current["key"], current["starts"], each) for current, left in found for each in left])
             self.db.execute("DELETE FROM reminded WHERE starts < ?", (forget_before,))
-            return current if claimed else None
+            news = [current for current, left in found if set(left) - shown]
+            return next((each for each in news if each["location"]), news[0] if news else None)
+
+    def _current(self, event, zone):
+        """The event as it is now, or None when it no longer takes place at this time."""
+        day = model.date.fromisoformat(model.local_times(event, zone)["start_date"])
+        names = self._names(event)
+        # The days beside it cover clocks that go back over midnight.
+        same = [each for each in self.upcoming((day - model.DAY).isoformat(), (day + 2 * model.DAY).isoformat(), zone)
+                if each["starts"] == event["starts"] and names & self._names(each)]
+        # Two dates of one series can start together; then the key decides.
+        return next((each for each in same if each["key"] == event["key"]), same[0] if same else None)
 
     # Accounts and calendars
 
