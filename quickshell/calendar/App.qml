@@ -111,6 +111,11 @@ Rectangle {
     border.color: theme.primary
 
     Component.onCompleted: tick()
+    // The title bar and the window manager close the window itself.
+    Connections {
+        target: app.Window.window
+        function onClosing(close) { if (app.keepsDraft()) close.accepted = false }
+    }
     onActiveChanged: if (active) {
         tick()
         syncIfNeeded(true)
@@ -532,8 +537,14 @@ Rectangle {
         timeGrid.showWorkday()
     }
     function close() {
-        if (quits && page === "editor" && (editor.dirty || saving)) leaveEditor()
-        else dismiss()
+        if (!quits || !keepsDraft()) dismiss()
+    }
+    // Whether the window has to stay open, because closing it would lose a draft or a save without an answer.
+    function keepsDraft() {
+        if (page !== "editor" || !editor.dirty && !saving) return false
+        toAccounts = false
+        editor.leave()
+        return true
     }
     function leaveEditor() {
         toAccounts = false
