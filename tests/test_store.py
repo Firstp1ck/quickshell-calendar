@@ -541,6 +541,20 @@ class ReadTest(StoreCase):
             self.assertEqual(differs(), {"accounts"})
         self.assertTrue(self.store.accounts()[0]["attention"])
 
+    def test_reminders(self):
+        self.read(MARCH, event(reminders=[30, 10, 30]))
+        self.assertEqual(self.find()["reminders"], [10, 30])
+        # The answer to an edit may not say them.
+        self.update(operation(1), self.find(), {"title": "Brunch"})
+        self.send()
+        self.settle("finish", operation(1), event(version="2", title="Brunch", reminders=None))
+        self.assertEqual((self.find()["title"], self.find()["reminders"]), ("Brunch", [10, 30]))
+        self.read(MARCH, event(version="2", reminders=[]))
+        self.assertEqual(self.find()["reminders"], [])
+        for wrong in ("", "3", "{}", '["5"]', "[1.5]", "[null]", "[[5]]"):
+            with self.subTest(wrong=wrong), self.assertRaises(sqlite3.IntegrityError):
+                self.store.db.execute("UPDATE event SET reminders = ?", (wrong,))
+
     def test_coverage(self):
         coverage = lambda first, end: self.store.range(first, end, ZONE)[1]
         self.assertEqual(coverage("2026-03-01", "2026-04-01"), {"complete": False, "read_at": None})

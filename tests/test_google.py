@@ -47,7 +47,7 @@ class GoogleTest(unittest.TestCase):
             "provider_event_id": event_id, "version": '"1"', "all_day": False, "starts": "2026-03-10T11:00:00Z",
             "ends": "2026-03-10T12:00:00Z", "zone": "Europe/Zurich", "title": "Lunch", "location": "Bern",
             "notes": "Bring cake", "notes_formatted": False, "series_id": None, "view_only": None, "notes_view_only": None,
-            "guests": 0, "organizer": None, "link": "https://calendar.example.com/1", "create_id": event_id}])
+            "guests": 0, "organizer": None, "link": "https://calendar.example.com/1", "create_id": event_id, "reminders": []}])
 
     def test_pages_and_a_page_that_fails(self):
         for day in range(10, 15):
@@ -92,6 +92,27 @@ class GoogleTest(unittest.TestCase):
                             ('<a href="https://example.com/x">https://example.com/x</a>', ("https://example.com/x", True))):
             with self.subTest(text=text):
                 self.assertEqual(plain_notes(text), shown)
+
+    def test_reminders(self):
+        popup, mail = (lambda minutes, method=method: {"method": method, "minutes": minutes} for method in ("popup", "email"))
+        for defaults, reminders, expected in (
+                ([popup(30), mail(60), popup(10)], {"useDefault": True}, [10, 30]),
+                ([mail(60)], {"useDefault": True}, []), ([], {"useDefault": True}, []),
+                ([popup(30)], {"useDefault": False, "overrides": [popup(5), popup(0), popup(5), mail(1)]}, [0, 5]),
+                ([popup(30)], {"useDefault": False, "overrides": [mail(60)]}, []), ([popup(30)], {"useDefault": False}, [])):
+            with self.subTest(defaults=defaults, reminders=reminders):
+                self.fake.add_calendar("google", "home/1", "Home", default_reminders=defaults)
+                event_id = self.add(reminders=reminders)
+                self.assertEqual([each["reminders"] for each in self.client.events("home/1", *MARCH)], [expected])
+                # One event comes without the calendar's defaults, so it cannot say them.
+                self.assertEqual(self.client.event("home/1", event_id)["reminders"], None if reminders["useDefault"] else expected)
+
+    def test_default_reminders_reach_every_page(self):
+        self.fake.add_calendar("google", "home/1", "Home", default_reminders=[{"method": "popup", "minutes": 10}])
+        for _ in range(3):
+            self.add()
+        self.fake.page_size = 1
+        self.assertEqual([each["reminders"] for each in self.client.events("home/1", *MARCH)], [[10]] * 3)
 
     def test_only_safe_links(self):
         self.assertIsNone(self.only(htmlLink="http://calendar.example.com/1")["link"])

@@ -225,7 +225,7 @@ class Google(Provider):
         data = data if data is not None else item.data
         shown = {"kind": "calendar#event", "status": "cancelled" if item.deleted else "confirmed",
                  "eventType": "default", "organizer": {"email": "me@example.com", "self": True},
-                 "creator": {"email": "me@example.com", "self": True},
+                 "reminders": {"useDefault": True}, "creator": {"email": "me@example.com", "self": True},
                  "htmlLink": f"https://calendar.example.com/event?eid={item.id}", **copy.deepcopy(data),
                  # A date of a series carries the version of the series.
                  "id": item.id, "etag": f'"{item.version}"'}
@@ -268,7 +268,8 @@ class Google(Provider):
         found = self.in_range(calendar_id, *(datetime.fromisoformat(query[name]) for name in ("timeMin", "timeMax")))
         events = [self.show(*each) for each in found]
         events, following = self.page(events, int(query.get("maxResults", 250)), {"page": query.get("pageToken", "0")})
-        return {"kind": "calendar#events", "items": events, **({"nextPageToken": str(following)} if following else {})}
+        return {"kind": "calendar#events", "items": events,
+                "defaultReminders": self.calendar(calendar_id)["default_reminders"], **({"nextPageToken": str(following)} if following else {})}
 
     def one(self, method, calendar_id, event_id, body, headers):
         item, start, offset = self.find(calendar_id, event_id)
@@ -350,6 +351,7 @@ class Microsoft(Provider):
         kind = "seriesMaster" if data.get("recurrence") else "singleInstance" if start is None \
             else "exception" if start in item.dates else "occurrence"
         return {"isOrganizer": True, "isAllDay": False, "isOnlineMeeting": False, "attendees": [],
+                "isReminderOn": False, "reminderMinutesBeforeStart": 15,
                 "organizer": {"emailAddress": {"name": "Me", "address": "me@example.com"}},
                 "webLink": f"https://outlook.example.com/calendar/item/{item.id}", **data, "type": kind,
                 "id": item.id if start is None else self.occurrence_id(item, start),
@@ -476,8 +478,10 @@ class FakeProvider:
         self.server.server_close()
         self.thread.join(5)
 
-    def add_calendar(self, provider, calendar_id, name, writable=True, main=False):
-        self.providers[provider].calendars[calendar_id] = {"name": name, "writable": writable, "main": main, "events": {}}
+    def add_calendar(self, provider, calendar_id, name, writable=True, main=False, default_reminders=()):
+        """`default_reminders` are Google's, for example {"method": "popup", "minutes": 10}."""
+        self.providers[provider].calendars[calendar_id] = {"name": name, "writable": writable, "main": main, "events": {},
+                                                           "default_reminders": list(default_reminders)}
 
     def remove_calendar(self, provider, calendar_id):
         del self.providers[provider].calendars[calendar_id]

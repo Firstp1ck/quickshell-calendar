@@ -6,7 +6,8 @@ from transport import expected_answer, read_pages
 
 ADDRESS = "https://graph.microsoft.com/v1.0"
 FIELDS = ("id", "subject", "body", "location", "start", "end", "isAllDay", "originalStartTimeZone", "seriesMasterId",
-          "isOrganizer", "organizer", "attendees", "isOnlineMeeting", "webLink", "transactionId")
+          "isOrganizer", "organizer", "attendees", "isOnlineMeeting", "webLink", "transactionId",
+          "isReminderOn", "reminderMinutesBeforeStart")
 UTC_ZONE = "tzone://Microsoft/Utc"
 
 
@@ -78,7 +79,8 @@ def _event(item):
         notes=notes, notes_formatted=bool(notes), series_id=item.get("seriesMasterId"),
         view_only=None if own else "other_organizer", notes_view_only="online_meeting" if item.get("isOnlineMeeting") else None,
         guests=_guests(item, organizer), organizer=None if own else organizer.get("name") or organizer.get("address"),
-        link=item.get("webLink"), create_id=item.get("transactionId"))
+        link=item.get("webLink"), create_id=item.get("transactionId"),
+        reminders=[item["reminderMinutesBeforeStart"]] if item.get("isReminderOn") else [])
 
 
 def _moment(value, all_day):

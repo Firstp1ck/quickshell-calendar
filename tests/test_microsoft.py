@@ -53,7 +53,8 @@ class MicrosoftTest(unittest.TestCase):
             "provider_event_id": event_id, "version": 'W/"1"', "all_day": False, "starts": "2026-03-10T11:00:00Z",
             "ends": "2026-03-10T12:00:00Z", "zone": "Europe/Zurich", "title": "Lunch", "location": "Bern",
             "notes": "Bring cake", "notes_formatted": True, "series_id": None, "view_only": None, "notes_view_only": None,
-            "guests": 0, "organizer": None, "link": "https://outlook.example.com/1", "create_id": "made-here"}])
+            "guests": 0, "organizer": None, "link": "https://outlook.example.com/1", "create_id": "made-here",
+            "reminders": []}])
 
     def test_every_page_has_the_same_form(self):
         for day in range(10, 15):
@@ -109,6 +110,11 @@ class MicrosoftTest(unittest.TestCase):
         whole = self.client.series("home/1", series)
         self.assertEqual((whole["starts"], model.is_zone(whole["zone"])), ("2026-03-04T11:00:00Z", False))
         self.assertEqual(self.only(originalStartTimeZone="tzone://Microsoft/Utc")["zone"], "UTC")
+
+    def test_reminders(self):
+        for on, minutes, expected in ((True, 30, [30]), (True, 0, [0]), (False, 30, [])):
+            with self.subTest(on=on, minutes=minutes):
+                self.assertEqual(self.only(isReminderOn=on, reminderMinutesBeforeStart=minutes)["reminders"], expected)
 
     def test_a_deleted_event_is_not_found(self):
         event_id = self.add()

@@ -27,8 +27,11 @@ class Google:
     def events(self, calendar_id, first, end):
         """Every event that touches the instants from `first` to `end`, with repeats as single dates."""
         query = {"singleEvents": "true", "timeMin": first, "timeMax": end, "maxResults": 2500}
+        replies = []
         with expected_answer():
-            return [_event(item) for item in self._pages(_path(calendar_id), query) if item.get("status") != "cancelled"]
+            items = self._pages(_path(calendar_id), query, replies)
+            defaults = replies[0].get("defaultReminders") or []
+            return [_event(item, defaults) for item in items if item.get("status") != "cancelled"]
 
     def event(self, calendar_id, event_id):
         """One event, one date of a series, or a series itself. None means it was deleted."""
@@ -38,16 +41,22 @@ class Google:
 
     series = event
 
-    def _pages(self, path, query):
-        return read_pages(lambda token: self.transport.get(path, {**query, **({"pageToken": token} if token else {})}),
-                          "items", "nextPageToken")
+    def _pages(self, path, query, replies=None):
+        """The items of every page. `replies` also gets the whole answers."""
+        def read(token):
+            reply = self.transport.get(path, {**query, **({"pageToken": token} if token else {})})
+            if replies is not None:
+                replies.append(reply)
+            return reply
+        return read_pages(read, "items", "nextPageToken")
 
 
 def _path(calendar_id):
     return f"/calendars/{quote(calendar_id, safe='')}/events"
 
 
-def _event(item):
+def _event(item, defaults=None):
+    """Convert one event. `defaults` are the calendar's default reminders, which only a range answer has."""
     start, end = item["start"], item["end"]
     all_day = "date" in start
     side = "date" if all_day else "dateTime"
@@ -60,7 +69,15 @@ def _event(item):
         location=item.get("location") or "", notes=notes, notes_formatted=formatted,
         series_id=item.get("recurringEventId"), view_only=_view_only(item, own), guests=_guests(item, own),
         organizer=None if own else organizer.get("displayName") or organizer.get("email"),
-        link=item.get("htmlLink"), create_id=item.get("recurringEventId") or item["id"])
+        link=item.get("htmlLink"), create_id=item.get("recurringEventId") or item["id"],
+        reminders=_reminders(item, defaults))
+
+
+def _reminders(item, defaults):
+    """The minutes of popup reminders, or None when the event uses defaults that are not known here."""
+    own = item.get("reminders") or {}
+    entries = defaults if own.get("useDefault") else own.get("overrides") or []
+    return None if entries is None else [each["minutes"] for each in entries if each["method"] == "popup"]
 
 
 def _view_only(item, own):

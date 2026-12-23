@@ -33,6 +33,8 @@ EVENT_DEFAULTS = {
     "view_only": None, "notes_view_only": None, "guests": 0, "organizer": None, "link": None,
     # The ID a new event was created with: Google's own event or series ID, Microsoft's transactionId.
     "create_id": None,
+    # Minutes before the start; a reminder after the start is negative. None means the provider's answer did not say.
+    "reminders": [],
 }
 EVENT_FIELDS = ("provider_event_id", "version", "all_day", "starts", "ends", *EVENT_DEFAULTS)
 
@@ -61,6 +63,10 @@ def event(**values):
     else:
         start = instant(result["starts"])
         result["starts"], result["ends"] = utc_text(start), utc_text(max(start, instant(result["ends"])))
+    if result["reminders"] is not None:
+        if any(type(minutes) is not int for minutes in result["reminders"]):
+            raise ValueError("A reminder needs whole minutes")
+        result["reminders"] = sorted(set(result["reminders"]))
     result["link"] = safe_link(result["link"])
     return result
 
@@ -307,7 +313,7 @@ def as_seen(stored, seen, zone, version):
         return event(**texts, **reasons, version=version, all_day=seen["all_day"], starts=starts, ends=ends,
                      zone=None if seen["all_day"] else stored["zone"] or zone,
                      notes_formatted=bool(seen["notes_formatted"]), guests=int(seen["guests"]), organizer=seen["organizer"],
-                     **{name: stored[name] for name in ("provider_event_id", "series_id", "create_id", "link")})
+                     **{name: stored[name] for name in ("provider_event_id", "series_id", "create_id", "link", "reminders")})
     except (KeyError, TypeError, ValueError):
         raise Invalid(None, "The opened event is incomplete.") from None
 

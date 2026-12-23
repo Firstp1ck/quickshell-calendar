@@ -74,6 +74,8 @@ MIGRATIONS = ((
         organizer TEXT,
         link TEXT,
         create_id TEXT,
+        reminders TEXT NOT NULL CHECK (json_valid(reminders) AND json_type(reminders) = 'array'
+            AND substr(reminders, 2, length(reminders) - 2) NOT GLOB '*[^-0-9,]*'),
         UNIQUE (calendar_id, provider_event_id),
         CHECK ((all_day = 0 AND starts GLOB '{_INSTANT}' AND ends GLOB '{_INSTANT}' AND starts <= ends)
             OR (all_day = 1 AND starts GLOB '{_DATE}' AND ends GLOB '{_DATE}' AND starts < ends))
@@ -462,7 +464,12 @@ class Store:
 
     def _put(self, calendar_id, key, event, months):
         columns = ("key", "calendar_id", *model.EVENT_FIELDS)
-        values = {**event, "key": key, "calendar_id": calendar_id}
+        # An event read on its own may not say its reminders, so the known ones stay until the next range is read.
+        known = self._one("SELECT reminders FROM event WHERE key = ?", key)
+        reminders = event["reminders"]
+        if reminders is None:
+            reminders = json.loads(known["reminders"]) if known else []
+        values = {**event, "key": key, "calendar_id": calendar_id, "reminders": json.dumps(reminders, separators=(",", ":"))}
         self.db.execute(f"""INSERT INTO event ({", ".join(columns)}) VALUES ({", ".join(":" + c for c in columns)})
             ON CONFLICT (key) DO UPDATE SET {", ".join(f"{c} = :{c}" for c in model.EVENT_FIELDS)}""", values)
         self._set_months(key, months)
@@ -531,6 +538,7 @@ class Store:
         event = {**row, "repeat": None, "entry": None}
         for name in ("all_day", "notes_formatted"):
             event[name] = bool(event[name])
+        event["reminders"] = json.loads(event["reminders"])
         if not event.pop("writable"):
             event["view_only"] = "read_only_calendar"
         return event
