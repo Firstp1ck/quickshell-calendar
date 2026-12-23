@@ -124,6 +124,16 @@ function hasDates(event) {
     return event.series && event.edit?.operation !== "create"
 }
 
+// An open edit of a whole series is listed as the series itself, which is none of its dates.
+function isWholeSeries(event) {
+    return event.edit?.scope === "series" && !event.series
+}
+
+function discardText(edit) {
+    return edit?.operation === "create" ? "Throw this new event away?"
+        : edit?.scope === "series" ? "Throw this change to the whole series away?" : "Throw this change away?"
+}
+
 function guestText(event) {
     return event.guests ? count(event.guests, "guest", "guests") + " will be notified." : ""
 }

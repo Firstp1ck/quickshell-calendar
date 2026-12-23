@@ -408,7 +408,7 @@ Item {
             compare([app.page, part("edit-title").text, part("save").enabled], ["editor", "Choir", true])
             compare(asked("save_event").length, 0)
         }
-        function test_late_reply_of_a_thrown_away_draft() {
+        function test_unanswered_save_cannot_be_left() {
             app.addEvent("2026-03-12")
             type("edit-title", "Choir")
             app.receive(fixtures.push_status.push)
@@ -471,6 +471,18 @@ Item {
             verify(part("warnings").visible && part("remarks").visible)
             compare([part("remarks").text, part("warnings").text], ["The calendar is busy.", warning])
         }
+        function test_series_keeps_its_dates_while_times_change() {
+            app.openEvent(find("Team meeting"))
+            click("edit-button")
+            click("answer-edit-series")
+            answer("load_series", {series: Object.assign({}, fixtures.load_series.reply.series, {start_time: "22:00", end_time: "23:30"})})
+            for (const [name, text] of [["start-time", "23:00"], ["end-time", "23:45"]]) {
+                type(name, text)
+                keyClick(Qt.Key_Tab)
+            }
+            const fields = save().fields
+            compare([fields.start_date, fields.start_time, fields.end_date, fields.end_time], ["2026-01-05", "23:00", "2026-01-05", "23:45"])
+        }
         function test_early_years_stay() {
             app.receive({event: "changed", what: ["events"]})
             answer("range", {events: changed("Quarter planning", {start_date: "0099-03-20", end_date: "0099-03-20"})})
@@ -509,6 +521,7 @@ Item {
             type("edit-title", "Meeting")
             save()
             refuse("changed_again", "The series changed. Open it again.", null)
+            compare(asked("load_series").map(each => each.key), [find("Team meeting").key, find("Team meeting").key])
             const series = Object.assign({}, fixtures.load_series.reply.series, {version: "\"team-8\"", start_time: "08:00"})
             answer("load_series", {series: series})
             const again = save()

@@ -59,6 +59,7 @@ Rectangle {
     property var calendars: []
     property string defaultCalendar
     property int seriesAsked: 0 // counts the loaded series, so a cancelled one is ignored
+    property string seriesFrom // the key of the date whose whole series is in the editor
     property bool toAccounts: false // the editor is left for the accounts page
     property var saving: null // the message of the save without a reply yet
     property bool outdated: false // the draft waits for the current version of its event
@@ -388,6 +389,7 @@ Rectangle {
         report("")
         saving = null
         outdated = false
+        seriesFrom = event?.key ?? ""
         editor.open(values, event, whole)
         page = "editor"
     }
@@ -425,16 +427,16 @@ Rectangle {
         })
     }
     function updateDraft() {
-        if (editor.wholeSeries) loadSeries(editor.seen, series => editor.rebase(series))
+        if (editor.wholeSeries) loadSeries(seriesFrom, series => editor.rebase(series))
         else {
             outdated = true
             askRange()
         }
     }
-    function loadSeries(event, done) {
+    function loadSeries(key, done) {
         seriesAsked += 1
         const asked = seriesAsked
-        send("load_series", {key: event.key}, reply => {
+        send("load_series", {key: key}, reply => {
             if (asked !== seriesAsked) return true
             eventView.asking = ""
             if (reply.ok) done(reply.series)
@@ -446,15 +448,25 @@ Rectangle {
     }
     function askSeries(event, purpose) {
         report("")
-        eventView.asking = "loading"
-        loadSeries(event, series => {
+        const take = series => {
             if (purpose === "edit") {
                 openEditor(series, series, true)
+                // The helper finds a series by one of its dates.
+                seriesFrom = event.key
                 return
             }
             eventView.series = series
             eventView.asking = "delete-series"
-        })
+        }
+        // The open edit of a series holds the series, also without a connection.
+        const open = [].concat(...(accounts ?? []).map(each => each.edits)).find(each => Words.isWholeSeries(each)
+            && each.edit.operation_id === event.edit?.operation_id)
+        if (open) {
+            take(open)
+            return
+        }
+        eventView.asking = "loading"
+        loadSeries(event.key, take)
     }
     function deleteEvent(event, whole) {
         send("delete_event", {operation_id: editor.newId(), key: event.key, scope: whole ? "series" : "event", seen: event}, reply => {
@@ -567,7 +579,7 @@ Rectangle {
         const event = page === "event" ? opened : currentView.focusedEvent
         if (!event || !Words.canChange(event)) return
         openEvent(event)
-        eventView.asking = "delete"
+        eventView.askDelete()
     }
 
     Keys.onLeftPressed: arrow(-1, 0)
@@ -775,7 +787,7 @@ Rectangle {
                 readonly property var account: (app.accounts ?? []).find(each => each.account === app.opened?.account)
                 provider: account?.provider ?? ""
                 accountLabel: account?.label ?? app.opened?.edit?.account_label ?? ""
-                onEditRequested: event => app.openEditor(event, event, false)
+                onEditRequested: event => app.openEditor(event, event, Words.isWholeSeries(event))
                 onDeleteRequested: (event, whole) => app.deleteEvent(event, whole)
                 onSeriesRequested: (event, purpose) => app.askSeries(event, purpose)
                 onLoadingCancelled: app.cancelSeries()

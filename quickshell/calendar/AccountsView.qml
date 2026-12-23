@@ -219,7 +219,7 @@ FocusScope {
                     Question {
                         objectName: "ask-" + edit.operation
                         Layout.fillWidth: false
-                        text: edit.asked ? "Throw it away?" : ""
+                        text: edit.asked ? Words.discardText(edit.event.edit) : ""
                         answers: edit.asked ? [{value: "", text: "Cancel"}, {value: "discard", text: "Discard"}] : []
                         onAnswered: value => {
                             view.asking = ""

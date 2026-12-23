@@ -305,6 +305,13 @@ Item {
             compare(asked("discard_edit").map(each => each.operation_id), [leftEdit])
         }
 
+        function test_discard_names_the_whole_series() {
+            const edits = known[0].edits.map(each => each.edit.operation_id !== failedEdit ? each
+                : Object.assign({}, each, {edit: Object.assign({}, each.edit, {scope: "series"})}))
+            settings([Object.assign({}, known[0], {edits: edits})])
+            press("discard-" + failedEdit)
+            compare(findChild(part("ask-" + failedEdit), "question").text, "Throw this change to the whole series away?")
+        }
         function test_settings_are_saved_at_once() {
             settings()
             press("background-sync")

@@ -131,8 +131,11 @@ FocusScope {
         if (!Words.isDay(day) || !Words.isTime(startTime.text)) return
         if (Words.isDay(endsOn) && Words.isTime(endTime.text)) {
             const end = Days.addMinutes(endsOn, endTime.text, Days.minutesBetween(start.day, start.time, day, startTime.text))
-            endDay.text = Words.dayText(end.day)
-            endTime.text = end.time
+            // The dates of a whole series are not on screen and stay as they are.
+            if (!wholeSeries || end.day === endsOn) {
+                endDay.text = Words.dayText(end.day)
+                endTime.text = end.time
+            }
         }
         start = {day: day, time: startTime.text}
     }

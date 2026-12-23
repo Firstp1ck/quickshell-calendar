@@ -137,6 +137,85 @@ Item {
             open("Workshop with Bern")
             compare(part("conflictWarning").text, data.text)
         }
+        // The helper lists a change of a whole series as the series itself, which is no date and has no `series`.
+        function openWholeSeries(edit) {
+            const series = Object.assign({}, fixtures.load_series.reply.series, {series: false})
+            series.edit = Object.assign({}, find("Budget 2027").edit, {scope: "series"}, edit)
+            app.openEvent(series)
+            wait(20)
+            return series
+        }
+        function test_whole_series_that_was_not_sent() {
+            const series = openWholeSeries({})
+            click("discard")
+            compare(part("question").text, "Throw this change to the whole series away?")
+            keyClick(Qt.Key_Escape)
+            click("delete")
+            compare(part("question").text, "Delete every date of this series? 6 guests will be notified.")
+            click("answer-delete-whole")
+            const request = asked("delete_event")[0]
+            compare([request.scope, request.key, request.seen], ["series", series.key, series])
+            answer("delete_event", {ok: false, code: "busy", message: "Busy."})
+            click("edit-button")
+            compare([app.page, part("editor").wholeSeries], ["editor", true])
+            keyClick(Qt.Key_Escape)
+        }
+        // One date cannot be changed on its own then, and the open edit is known without a connection.
+        function test_date_of_a_series_with_an_open_edit() {
+            const edit = Object.assign({}, find("Budget 2027").edit, {scope: "series"})
+            const series = Object.assign({}, fixtures.load_series.reply.series, {series: false, edit: edit})
+            const accounts = JSON.parse(JSON.stringify(fixtures.accounts.reply.accounts))
+            accounts[0].edits = [series]
+            app.askAccounts()
+            answer("accounts", {accounts: accounts})
+            change("Team meeting", event => event.edit = edit)
+            open("Team meeting")
+            click("delete")
+            compare(part("question").text, "Delete every date of this series? 6 guests will be notified.")
+            click("answer-delete-series")
+            const request = asked("delete_event")[0]
+            compare([request.scope, request.key, request.seen], ["series", series.key, series])
+            answer("delete_event", {ok: false, code: "busy", message: "Busy."})
+            click("edit-button")
+            compare([app.page, part("editor").wholeSeries, part("editor").seen], ["editor", true, series])
+            compare(asked("load_series").length, 0)
+            keyClick(Qt.Key_Escape)
+            keyClick(Qt.Key_Delete)
+            compare(part("event").asking, "delete-series")
+        }
+        function test_conflict_of_a_whole_series_names_it() {
+            const theirs = Object.assign({}, find("Workshop with Bern").edit.theirs)
+            for (const [choices, texts] of [[["keep_mine", "keep_theirs"], ["Keep my series", "Keep their series"]],
+                                            [["delete_anyway", "keep_theirs"], ["Delete series anyway", "Keep their series"]]]) {
+                openWholeSeries({state: "conflict", choices: choices, theirs: theirs})
+                compare(choices.map(each => part("choice-" + each).text), texts)
+            }
+        }
+        function test_question_ends_when_the_event_changes_data() {
+            return [
+                {tag: "guests", values: {guests: 6}},
+                {tag: "version", values: {version: "2"}},
+                {tag: "key", values: {key: "other"}}
+            ]
+        }
+        function test_question_ends_when_the_event_changes(data) {
+            open("Pick up parcel")
+            click("delete")
+            wait(20)
+            const button = part("answer-delete-date")
+            mousePress(button)
+            const place = button.mapToItem(app, button.width / 2, button.height / 2)
+            app.openEvent(Object.assign({}, app.opened, data.values))
+            compare(part("event").asking, "")
+            mouseRelease(app, place.x, place.y)
+            compare([app.page, asked("delete_event").length, part("event").asking], ["event", 0, ""])
+        }
+        function test_question_stays_for_the_same_event() {
+            open("Pick up parcel")
+            click("delete")
+            app.openEvent(Object.assign({}, app.opened))
+            compare(part("event").asking, "delete")
+        }
         function test_refused_choice_says_why() {
             open("Workshop with Bern")
             click("choice-keep_mine")

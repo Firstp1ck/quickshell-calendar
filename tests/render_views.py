@@ -48,6 +48,10 @@ SCENES = {
     "event-delete": "open('Dinner with Lea'); click('delete')",
     "event-delete-which": "open('Team meeting'); click('delete')",
     "event-delete-series": "open('Team meeting'); click('delete'); click('answer-load-delete'); reply('load_series')",
+    "event-whole-series-delete": "wholeSeries({}); click('delete')",
+    "event-whole-series-discard": "wholeSeries({}); click('discard')",
+    "conflict-whole-series": "wholeSeries({state: 'conflict', choices: ['delete_anyway', 'keep_theirs'],"
+                             " theirs: Object.assign({}, app.events.find(each => each.title === 'Workshop with Bern').edit.theirs, {guests: 6})})",
     "event-loading-series": "open('Team meeting'); click('edit-button'); click('answer-edit-series')",
     "conflict-delete": "deletedConflict(); open('Workshop with Bern')",
     "conflict-long": "longConflict(); open('Workshop with Bern')",
@@ -80,6 +84,7 @@ SCENES = {
     "accounts-first-unavailable": "synced(); range([]); accounts([], {code: 'goa_unavailable', message: 'GNOME Online Accounts does not answer.'})",
     "accounts": "app.openAccounts()",
     "accounts-discard": "app.openAccounts(); click('discard-44444444444444444444444444444444')",
+    "accounts-discard-series": "accounts(ofSeries()); app.openAccounts(); click('discard-44444444444444444444444444444444')",
     "accounts-many": "many(); app.openAccounts()",
     "accounts-many-end": "many(); app.openAccounts(); wait(30); findChild(app, 'accountsPage').scroll(100)",
     "accounts-problem": "synced(); accounts(two()); app.openAccounts(); findChild(app, 'accountsPage').scroll(100);"
@@ -219,6 +224,17 @@ Item {
             click("edit-button")
             click("answer-edit-series")
             reply("load_series")
+        }
+        // A failed change of a whole series, as the accounts page opens it.
+        function wholeSeries(edit) {
+            const failed = app.events.find(each => each.title === "Budget 2027").edit
+            app.openEvent(Object.assign({}, fixtures.load_series.reply.series,
+                {series: false, edit: Object.assign({}, failed, {scope: "series"}, edit)}))
+        }
+        function ofSeries() {
+            const list = JSON.parse(JSON.stringify(fixtures.accounts.reply.accounts))
+            for (const event of list[0].edits) event.edit.scope = "series"
+            return list
         }
         function onlyOffice() {
             app.askCalendars()

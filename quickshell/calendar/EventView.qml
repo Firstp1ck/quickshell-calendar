@@ -25,6 +25,7 @@ FocusScope {
     signal linkRequested(var event)
 
     readonly property var edit: event?.edit ?? null
+    readonly property bool wholeEdit: edit?.scope === "series"
     readonly property bool comparing: edit?.state === "conflict" && !!edit.theirs
     // Who hears of keeping the user's version. Google does not tell guests about a reminder.
     readonly property string conflictWarning: {
@@ -34,22 +35,36 @@ FocusScope {
     }
     readonly property var questions: ({
         "edit": {text: "Change this date or the whole series?", answers: [["", "Cancel"], ["edit-series", "Whole series"], ["edit-date", "This date"]]},
-        "delete": event && Words.hasDates(event)
+        "delete": event && Words.isWholeSeries(event) ? deleteSeries(event) : event && Words.hasDates(event)
             ? {text: "Delete this date or the whole series? " + Words.guestText(event), answers: [["", "Cancel"], ["load-delete", "Whole series"], ["delete-date", "This date"]]}
             : {text: "Delete this event? " + (event ? Words.guestText(event) : ""), answers: [["", "Cancel"], ["delete-date", "Delete"]]},
-        "delete-series": {text: "Delete every date of this series? " + (series ? Words.guestText(series) : ""),
-            answers: [["", "Cancel"], ["delete-series", "Delete series"]]},
-        "discard": {text: edit?.operation === "create" ? "Throw this new event away?" : "Throw this change away?",
-            answers: [["", "Cancel"], ["discard", "Discard"]]},
+        "delete-series": series ? deleteSeries(series) : null,
+        "discard": {text: Words.discardText(edit), answers: [["", "Cancel"], ["discard", "Discard"]]},
         "loading": {text: "Loading the series…", answers: [["", "Cancel"]]}
     })
+    // What the user is asked about. A question about an older state is void.
+    readonly property string subject: JSON.stringify([event?.key, event?.version, event?.guests, edit?.operation_id])
+    property string askedSubject
+    onAskingChanged: askedSubject = subject
+    onSubjectChanged: if (asking && asking !== "loading" && subject !== askedSubject) answer("")
     onEventChanged: if (!event) {
         body.contentY = 0
         asking = ""
     }
+    function deleteSeries(event) {
+        const value = event === series ? "delete-series" : "delete-whole"
+        return {text: "Delete every date of this series? " + Words.guestText(event), answers: [["", "Cancel"], [value, "Delete series"]]}
+    }
+    // While an edit of the whole series is open, one of its dates cannot be changed on its own.
+    readonly property bool onlySeries: !!event && wholeEdit && Words.hasDates(event)
     function askEdit() {
-        if (Words.hasDates(event)) asking = "edit"
+        if (onlySeries) seriesRequested(event, "edit")
+        else if (Words.hasDates(event)) asking = "edit"
         else editRequested(event)
+    }
+    function askDelete() {
+        if (onlySeries) seriesRequested(event, "delete")
+        else asking = "delete"
     }
     function answer(value) {
         if (asking === "loading") loadingCancelled()
@@ -60,6 +75,7 @@ FocusScope {
         else if (value === "load-delete") seriesRequested(event, "delete")
         else if (value === "delete-date") deleteRequested(event, false)
         else if (value === "delete-series") deleteRequested(series, true)
+        else if (value === "delete-whole") deleteRequested(event, true)
         else if (value === "discard") discardRequested(event)
     }
     function scroll(by) {
@@ -274,7 +290,9 @@ FocusScope {
                 required property string modelData
                 objectName: "choice-" + modelData
                 outlined: true
-                text: ({keep_mine: "Keep mine", keep_theirs: "Keep theirs", delete_anyway: "Delete anyway", create_again: "Create again"})[modelData]
+                text: (view.wholeEdit
+                    ? {keep_mine: "Keep my series", keep_theirs: "Keep their series", delete_anyway: "Delete series anyway"}
+                    : {keep_mine: "Keep mine", keep_theirs: "Keep theirs", delete_anyway: "Delete anyway", create_again: "Create again"})[modelData]
                 onClicked: view.choiceMade(view.event, modelData)
             }
         }
@@ -283,7 +301,7 @@ FocusScope {
             visible: actions.changeable
             outlined: true
             text: "Delete"
-            onClicked: view.asking = "delete"
+            onClicked: view.askDelete()
         }
         ActionButton {
             objectName: "edit-button"
