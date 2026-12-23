@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+# Another AppImage, such as the one a terminal runs in, may have left its own APPDIR.
+APPDIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+export APPDIR
+export QUICKSHELL_CALENDAR_HOST_PATH="${QUICKSHELL_CALENDAR_HOST_PATH:-$PATH}"
+export QUICKSHELL_CALENDAR_HOST_LD_LIBRARY_PATH="${QUICKSHELL_CALENDAR_HOST_LD_LIBRARY_PATH-${LD_LIBRARY_PATH:-}}"
+export PATH="$APPDIR/usr/bin:$PATH"
+export LD_LIBRARY_PATH="$APPDIR/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PYTHONHOME="$APPDIR/usr"
+export PYTHONNOUSERSITE=1
+unset PYTHONPATH
+export FONTCONFIG_FILE="$APPDIR/usr/etc/fonts/fonts.conf"
+export QT_PLUGIN_PATH="$APPDIR/usr/plugins"
+export QT_QPA_PLATFORM_PLUGIN_PATH="$APPDIR/usr/plugins/platforms"
+export QML_IMPORT_PATH="$APPDIR/usr/qml"
+export QML2_IMPORT_PATH="$APPDIR/usr/qml"
+exec "$APPDIR/usr/bin/python3" "$APPDIR/usr/share/quickshell-calendar/launcher.py" "$@"
