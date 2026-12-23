@@ -2,7 +2,7 @@
 from datetime import datetime
 from urllib.parse import quote
 import model
-from transport import expected_answer, read_pages
+from transport import ProviderError, expected_answer, own_answer, read_pages
 
 ADDRESS = "https://graph.microsoft.com/v1.0"
 FIELDS = ("id", "subject", "body", "location", "start", "end", "isAllDay", "originalStartTimeZone", "seriesMasterId",
@@ -11,9 +11,15 @@ FIELDS = ("id", "subject", "body", "location", "start", "end", "isAllDay", "orig
 UTC_ZONE = "tzone://Microsoft/Utc"
 # Times come in UTC, because a wall time in the hour that repeats in autumn would name two instants.
 HEADERS = {"Prefer": 'outlook.timezone="UTC", outlook.body-content-type="text"'}
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 
 
 class Microsoft:
+    # Graph ignores If-Match on a delete, so the sender has to compare the event right before it.
+    checks_before_delete = True
+    # A transactionId is only compared for a while, and not with deleted events.
+    creates_once = False
+
     def __init__(self, transport):
         self.transport = transport
 
@@ -46,6 +52,41 @@ class Microsoft:
         """The transactionId of a series, for dates that came without it."""
         return self.transport.get(_event_path(calendar_id, series_id), {"$select": "id,transactionId"}).get("transactionId")
 
+    def check_access(self, calendar_id):
+        """Raise a ProviderError when the calendar cannot be read."""
+        self.transport.get(_path(calendar_id), {"$select": "id"})
+
+    def created(self, calendar_id, create_id, sent):
+        """The event made with this transactionId, or None. Graph has no filter for it, so the days around are listed."""
+        first, end = (model.instant(sent["starts"] + "T00:00:00Z" * sent["all_day"]) + days * model.DAY for days in (-2, 2))
+        query = {"$filter": f"start/dateTime ge '{first:%Y-%m-%dT%H:%M:%S}' and start/dateTime lt '{end:%Y-%m-%dT%H:%M:%S}'",
+                 "$top": 100, "$select": ",".join(FIELDS)}
+        with expected_answer():
+            return next((_event(item) for item in self._pages(f"{_path(calendar_id)}/events", query, HEADERS)
+                         if item.get("transactionId") == create_id and not item.get("isCancelled")), None)
+
+    def create(self, calendar_id, create_id, wanted):
+        body = {"transactionId": create_id, **_body(wanted)}
+        if wanted["repeat"]:
+            body["recurrence"] = _recurrence(wanted)
+        with expected_answer():
+            answer = self.transport.write("POST", f"{_path(calendar_id)}/events", body, headers=HEADERS)
+            return _event(own_answer(answer, "transactionId", create_id))
+
+    def update(self, calendar_id, event_id, version, wanted, _guests, series):
+        """Change the `wanted` fields of exactly this version. Graph itself decides whether guests are told."""
+        if series and "starts" in wanted and not wanted["all_day"] and wanted["zone"] != "UTC" \
+                and "UTC" in (_side(wanted, name)["timeZone"] for name in ("starts", "ends")):
+            # In UTC, the later dates of the series would no longer follow the clock changes.
+            raise ProviderError("refused")
+        with expected_answer():
+            answer = self.transport.write("PATCH", _event_path(calendar_id, event_id), _body(wanted),
+                                          headers={**HEADERS, "If-Match": version})
+            return _event(own_answer(answer, "id", event_id))
+
+    def delete(self, calendar_id, event_id, _version, _guests):
+        self.transport.write("DELETE", _event_path(calendar_id, event_id))
+
     def _pages(self, path, query, headers):
         # A paging link already holds the query, but the headers have to be sent again.
         return read_pages(lambda link: self.transport.get(link or path, None if link else query, headers),
@@ -58,6 +99,48 @@ def _path(calendar_id):
 
 def _event_path(calendar_id, event_id):
     return f"{_path(calendar_id)}/events/{quote(event_id, safe='')}"
+
+
+def _body(wanted):
+    """The wanted fields in Graph's form."""
+    body = {}
+    if "title" in wanted:
+        body["subject"] = wanted["title"]
+    if "location" in wanted:
+        body["location"] = {"displayName": wanted["location"]}
+    if "notes" in wanted:
+        body["body"] = {"contentType": "text", "content": wanted["notes"]}
+    if "starts" in wanted:
+        body.update(isAllDay=wanted["all_day"], start=_side(wanted, "starts"), end=_side(wanted, "ends"))
+    if wanted.get("reminders") is not None:
+        body["isReminderOn"] = bool(wanted["reminders"])
+        if wanted["reminders"]:
+            body["reminderMinutesBeforeStart"], = wanted["reminders"]
+    return body
+
+
+def _side(wanted, name):
+    if wanted["all_day"]:
+        return {"dateTime": f"{wanted[name]}T00:00:00", "timeZone": model.local_zone()}
+    zone = wanted["zone"]
+    wall = model.instant(wanted[name]).astimezone(model.zone_info(zone))
+    if wall.fold:
+        # Graph takes a wall time without an offset, which would mean the first of two instants here.
+        wall, zone = wall.astimezone(model.timezone.utc), "UTC"
+    return {"dateTime": f"{wall:%Y-%m-%dT%H:%M:%S}", "timeZone": zone}
+
+
+def _recurrence(wanted):
+    zone = model.local_zone() if wanted["all_day"] else wanted["zone"]
+    first = model.date.fromisoformat(model.local_times(wanted, zone)["start_date"])
+    until = wanted["repeat"]["until"]
+    pattern = {"day": {"type": "daily"},
+               "week": {"type": "weekly", "daysOfWeek": [WEEKDAYS[first.weekday()]], "firstDayOfWeek": "monday"},
+               "month": {"type": "absoluteMonthly", "dayOfMonth": first.day},
+               "year": {"type": "absoluteYearly", "dayOfMonth": first.day, "month": first.month}}[wanted["repeat"]["every"]]
+    limits = {"type": "endDate", "endDate": until} if until else {"type": "noEnd"}
+    return {"pattern": {**pattern, "interval": 1},
+            "range": {**limits, "startDate": first.isoformat(), "recurrenceTimeZone": zone}}
 
 
 def _event(item):

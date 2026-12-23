@@ -1,6 +1,6 @@
 {
   "wave": "4",
-  "request": {"id": 26, "request": "event", "key": "11111111111111111111111111111111"},
+  "request": {"id": 26, "request": "event", "key": "11111111111111111111111111111111", "calendar": "525e399e8929790800261b08"},
   "reply": {
     "reply": 26,
     "ok": true,

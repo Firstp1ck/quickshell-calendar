@@ -5,6 +5,7 @@ docs/protocol.md describes every message.
 import json
 import os
 from queue import SimpleQueue
+import re
 import signal
 import sqlite3
 import subprocess
@@ -14,11 +15,12 @@ import time
 import config
 import deployment
 from goa import Goa, GoaError
-from hostenv import host_environment
+from hostenv import CertificateError, host_environment
 from locks import Busy, ReadLock, SendLock, WindowLock
 import model
 from store import Refused, Store, StoreError, choices, data_folder, prepare_folder
 from sync import ADDRESSES, Sync
+from transport import ProviderError
 from version import __version__
 
 WORKERS = 4
@@ -78,7 +80,7 @@ def _edit_reply(entry, zone):
         "operation_id": entry["operation_id"], "operation": "delete" if deleting else entry["operation"],
         "scope": entry["scope"], "state": "held" if entry["state"] == "waiting" and entry["needs_send"] else entry["state"], "code": entry["code"], "message": entry["message"],
         "changed": changed if entry["operation"] == "update" and not deleting else [],
-        "choices": choices(entry), "theirs": theirs and {"version": theirs["version"], **_fields(theirs, zone)},
+        "choices": choices(entry), "theirs": theirs and {"version": theirs["version"], "guests": theirs["guests"], **_fields(theirs, zone)},
         "calendar_name": entry["calendar_name"], "account_label": entry["account_label"],
     }
 
@@ -107,11 +109,15 @@ class Helper:
         self.threads = set()
         self.noticed = set()
         self.greeted = False
+        # The series the window loaded, by key. Saving compares it with what the user saw.
+        self.series = {}
         self.requests = {
             "hello": self.hello, "accounts": self.accounts, "calendars": self.calendars, "range": self.range,
             "set_calendar_visible": self.set_calendar_visible, "set_account_enabled": self.set_account_enabled,
             "settings": self.settings, "save_settings": self.save_settings, "sync": self.start_sync, "open_link": self.open_link,
             "event": self.event, "open_accounts": self.open_accounts,
+            "save_event": self.save_event, "delete_event": self.delete_event, "load_series": self.load_series,
+            "resolve_conflict": self.resolve_conflict, "discard_edit": self.discard_edit, "send_edits": self.send_edits,
         }
 
     def emit(self, message):
@@ -285,8 +291,9 @@ class Helper:
     def event(self, request):
         with Store(self.folder) as store:
             event = store.current(self._value(request, "key", str))
-        if event is None:
-            raise RequestError("not_found", "This event no longer exists.")
+            if event is None:
+                store.check_available(self._value(request, "calendar", str))
+                raise RequestError("not_found", "This event no longer exists.")
         return {"event": event_reply(event, model.local_zone())}
 
     def open_accounts(self, _request):
@@ -300,10 +307,123 @@ class Helper:
             return {}
         raise RequestError("missing_program", "Install gnome-online-accounts-gtk or gnome-control-center to add accounts.")
 
+    # Edits
+
+    def save_event(self, request):
+        operation_id, scope = self._operation(request, "operation_id"), self._scope(request)
+        fields, zone = self._value(request, "fields", dict), model.local_zone()
+        with Store(self.folder) as store:
+            if request.get("key") is None:
+                if scope != "event":
+                    raise RequestError("bad_request", "A new event has the scope event.")
+                key = store.queue_create(operation_id, self._value(request, "calendar", str), model.read_fields(fields, zone))
+            else:
+                key, seen = self._value(request, "key", str), self._value(request, "seen", dict)
+                key = store.accepted(operation_id) or store.queue_update(
+                    operation_id, key, seen, fields, zone, scope, self._loaded(store, key, seen, scope))
+        return self._queued(key)
+
+    def delete_event(self, request):
+        operation_id, scope = self._operation(request, "operation_id"), self._scope(request)
+        key, seen = self._value(request, "key", str), self._value(request, "seen", dict)
+        with Store(self.folder) as store:
+            key = store.accepted(operation_id) or store.queue_delete(
+                operation_id, key, seen, model.local_zone(), scope, self._loaded(store, key, seen, scope))
+        return self._queued(key)
+
+    def _queued(self, key):
+        self.changed("accounts", "events")
+        self.background(self._send)
+        return {"key": key}
+
+    def load_series(self, request):
+        with Store(self.folder) as store:
+            key = self._value(request, "key", str)
+            event = store.find(store.date_of_series(key) or key)
+            if event is None:
+                raise RequestError("not_found", "This event no longer exists.")
+            if not event["series_id"]:
+                raise RequestError("bad_request", "This event does not repeat.")
+            account = next(each for each in store.accounts() if each["id"] == event["account_id"])
+            if account["state"] != "active":
+                raise RequestError("account_inactive", "This account is switched off.")
+            series = store.series_event(event, self._read_series(account, event["provider_calendar_id"], event["series_id"]))
+        if event["view_only"] == "read_only_calendar":
+            series["view_only"] = event["view_only"]
+        self.series[series["key"]] = series
+        return {"series": {**event_reply(series, model.local_zone()), "series": True}}
+
+    def _read_series(self, account, calendar_id, series_id):
+        try:
+            series = self.sync.read_series(account, calendar_id, series_id)
+        except CertificateError:
+            raise RequestError("offline", PROBLEMS["no_certificates"]) from None
+        except ProviderError as exc:
+            if exc.status not in (404, 410):
+                raise RequestError("offline", PROBLEMS[exc.code]) from None
+            series = None
+        if series is None:
+            raise RequestError("not_found", "This series no longer exists.")
+        if not series["all_day"] and not model.is_zone(series["zone"]):
+            raise RequestError("series_view_only", "This series uses a time zone of its own and can only be changed in the browser.")
+        return series
+
+    def _loaded(self, store, key, seen, scope):
+        """The series the user opened, or None for one date or when there already is an open edit.
+
+        After a restart of the helper the series is known only as `seen`, so it is read again.
+        """
+        if scope == "event" or store.has_edit(key):
+            return None
+        if key not in self.series:
+            date = store.date_of_series(key)
+            if date is None:
+                store.check_available(self._value(seen, "calendar", str))
+                raise RequestError("changed_again", "The series is not known any more. Open it again.")
+            self.load_series({"key": date})
+        return self.series[key]
+
+    def resolve_conflict(self, request):
+        operation_id, choice = self._operation(request, "operation_id"), self._value(request, "choice", str)
+        shown = None if request.get("shown_version") is None else self._value(request, "shown_version", str)
+        new_id = None if request.get("new_operation_id") is None else self._operation(request, "new_operation_id")
+        with Store(self.folder) as store:
+            store.resolve(operation_id, choice, shown, new_id)
+        self._queued(None)
+        return {}
+
+    def discard_edit(self, request):
+        operation_id = self._operation(request, "operation_id")
+        with Store(self.folder) as store, SendLock(self.folder, SEND_LOCK_SECONDS) as lock:
+            store.discard(operation_id, lock)
+        self.changed("accounts", "events")
+        return {}
+
+    def send_edits(self, request):
+        operation_ids = self._value(request, "operation_ids", list)
+        if not all(isinstance(each, str) for each in operation_ids):
+            raise RequestError("bad_request", "The request needs a list of edits.")
+        with Store(self.folder) as store:
+            store.allow_send(operation_ids)
+        self._queued(None)
+        return {}
+
+    def _operation(self, request, name):
+        value = self._value(request, name, str)
+        if not re.fullmatch("[0-9a-f]{32}", value):
+            raise RequestError("bad_request", f"{name} has to be a UUID without dashes.")
+        return value
+
+    def _scope(self, request):
+        scope = self._value(request, "scope", str)
+        if scope not in ("event", "series"):
+            raise RequestError("bad_request", "The scope is event or series.")
+        return scope
+
     # Background work
 
     def background(self, work, *arguments):
-        """Run a read beside the requests. The thread is a daemon, so a slow answer never delays the end."""
+        """Run a pass beside the requests. The thread is a daemon, so a slow answer never delays the end."""
         def run():
             try:
                 work(*arguments)
@@ -328,6 +448,10 @@ class Helper:
     def _load(self, due):
         if self.sync.load(due):
             # The connection is back, so the other months and accounts can be read too.
+            self.start_sync()
+
+    def _send(self):
+        if self.sync.send():
             self.start_sync()
 
     def notice(self, what):

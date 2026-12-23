@@ -262,16 +262,233 @@ class RequestTest(HelperCase):
         self.add_events(["2026-03"], ("Trip", "2026-03-10T08:00:00Z", "2026-03-10T09:00:00Z"))
         key = model.key(ANNA, "home", "Trip")
         shown = self.ask("range", generation=1, start="2026-03-10", end="2026-03-11")["events"]
-        self.assertEqual(self.ask("event", key=key), {"ok": True, "event": shown[0]})
+        self.assertEqual(self.ask("event", key=key, calendar=model.key(ANNA, "home")), {"ok": True, "event": shown[0]})
         self.ask("set_calendar_visible", calendar=model.key(ANNA, "home"), visible=False)
-        self.assertEqual(self.ask("event", key=key)["event"]["title"], "Trip")
-        self.assertEqual(self.ask("event", key="other")["code"], "not_found")
+        self.assertEqual(self.ask("event", key=key, calendar=model.key(ANNA, "home"))["event"]["title"], "Trip")
+        self.assertEqual(self.ask("event", key="other", calendar=model.key(ANNA, "home"))["code"], "not_found")
+        self.ask("set_account_enabled", account=ANNA, enabled=False)
+        self.assertEqual(self.ask("event", key="other", calendar=model.key(ANNA, "home"))["code"], "account_inactive")
 
     def test_one_background_read_at_a_time(self):
         self.ask("accounts")
         with ReadLock(self.data):
             self.assertEqual(self.ask("sync"), {"ok": True, "started": False})
         self.assertEqual(self.fake.requests, [])
+
+
+class EditTest(HelperCase):
+    """Saving and what the window can do with an edit. Nothing runs in the background unless a test starts it."""
+
+    FIELDS = {"title": "Hike", "location": "", "notes": "", "all_day": False, "start_date": "2026-03-12", "start_time": "09:00",
+              "end_date": "2026-03-12", "end_time": "10:00", "repeat": None, "reminders": None}
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch("sync.today", return_value=model.date(2026, 3, 10)))
+        self.home = model.key(ANNA, "home")
+        self.fake.add_event("google", "home", google("Lunch"))
+        self.fake.add_event("google", "home", {**google("Team", "2026-03-04T09:00:00+01:00", "2026-03-04T09:30:00+01:00"),
+                                               "recurrence": ["RRULE:FREQ=WEEKLY"]})
+        self.helper.sync.run()
+        self.background = self.enterContext(patch.object(Helper, "background"))
+
+    def events(self, title):
+        reply = self.ask("range", generation=1, start="2026-03-01", end="2026-04-01")
+        return [each for each in reply["events"] if each["title"] == title]
+
+    def save(self, number, key=None, scope="event", seen=None, **changes):
+        fields = {name: (seen or self.FIELDS)[name] for name in self.FIELDS}
+        return self.ask("save_event", operation_id=f"{number:032x}", key=key, scope=scope,
+                        calendar=None if key else self.home, fields={**fields, **changes}, seen=seen)
+
+    def test_a_reply_means_stored_and_sending_follows(self):
+        self.assertEqual(self.save(1), {"ok": True, "key": f"{1:032x}"})
+        self.assertEqual(self.pushes, [{"event": "changed", "what": ["accounts", "events"]}])
+        self.background.assert_called_once_with(self.helper._send)
+        self.assertEqual((self.events("Hike")[0]["edit"]["state"], self.fake.writes), ("waiting", []))
+        # The reply was lost, and the window asks again.
+        self.assertEqual(self.save(1), {"ok": True, "key": f"{1:032x}"})
+        self.helper.sync.send()
+        self.save(1)
+        self.helper.sync.send()
+        self.assertEqual(len(self.fake.writes), 1)
+        sent, = self.events("Hike")
+        self.assertIsNone(sent["edit"])
+
+    def test_save_and_delete_repeated_after_a_restart(self):
+        event, = self.events("Lunch")
+        for number, ask in ((1, lambda: self.save(1, event["key"], seen=event, title="Brunch")),
+                            (2, lambda: self.ask("delete_event", operation_id=f"{2:032x}", key=event["key"], scope="event", seen=event))):
+            self.assertTrue(ask()["ok"])
+            self.helper.sync.send()
+            self.helper = self.new_helper()
+            self.assertTrue(ask()["ok"])
+            self.helper.sync.send()
+            self.assertEqual(len(self.fake.writes), number)
+            event = next(iter(self.events("Brunch")), None)
+        self.assertEqual((self.events("Lunch"), event), ([], None))
+
+    def test_a_whole_series(self):
+        date = self.events("Team")[1]
+        series = self.ask("load_series", key=date["key"])["series"]
+        self.assertEqual((series["start_date"], series["series"], series["repeat"]), ("2026-03-04", True, None))
+        self.assertNotEqual(series["key"], date["key"])
+        self.assertTrue(self.save(1, series["key"], "series", series, title="Everyone")["ok"])
+        self.assertEqual(len(self.events("Everyone")), 4)
+        self.assertEqual(self.save(2, date["key"], seen=date, title="One")["code"], "series_busy")
+        self.helper.sync.send()
+        self.assertEqual(len(self.events("Everyone")), 4)
+        series = self.ask("load_series", key=date["key"])["series"]
+        self.assertEqual(series["title"], "Everyone")
+        self.assertEqual(self.ask("load_series", key=series["key"])["series"], series)
+        self.assertTrue(self.ask("delete_event", operation_id=f"{3:032x}", key=series["key"], scope="series", seen=series)["ok"])
+        self.helper.sync.send()
+        self.assertEqual((self.events("Everyone"), [each["method"] for each in self.fake.writes]), ([], ["PATCH", "DELETE"]))
+
+    def test_an_open_edit_only_takes_requests_of_its_own_scope(self):
+        date, other = self.events("Team")[:2]
+        series = self.ask("load_series", key=date["key"])["series"]
+        self.save(1, series["key"], "series", series, title="Everyone")
+        master, = [each for account in self.ask("accounts")["accounts"] for each in account["edits"]]
+        delete = lambda number, event, scope: self.ask("delete_event", operation_id=f"{number:032x}", key=event["key"], scope=scope, seen=event)
+        self.assertEqual(delete(2, master, "event")["code"], "bad_request")
+        self.assertEqual(self.save(3, master["key"], "event", master, title="One")["code"], "bad_request")
+        with Store(self.data) as store:
+            self.assertEqual([(each["entry"]["operation"], each["entry"]["wanted"]) for each in store.edits()], [("update", {"title": "Everyone"})])
+        # With the right scope the open edit is enough, also without a connection and after a restart.
+        self.helper = self.new_helper()
+        self.fake.requests.clear()
+        self.assertTrue(self.save(4, master["key"], "series", master, title="All")["ok"])
+        self.assertTrue(delete(5, master, "series")["ok"])
+        self.assertEqual(self.fake.requests, [])
+        self.ask("discard_edit", operation_id=f"{1:032x}")
+        self.assertTrue(self.save(6, other["key"], "event", other, title="One")["ok"])
+        self.assertEqual(self.save(7, other["key"], "series", other, title="All")["code"], "bad_request")
+        self.assertTrue(self.save(8, other["key"], "event", {**other, "title": "One"}, title="Two")["ok"])
+        self.assertTrue(delete(9, other, "event")["ok"])
+        self.helper.sync.send()
+        self.assertEqual((len(self.events("Team")), [each["method"] for each in self.fake.writes]), (3, ["DELETE"]))
+
+    def test_an_event_that_is_only_not_stored_is_not_called_deleted(self):
+        lunch, date = self.events("Lunch")[0], self.events("Team")[0]
+        series = self.ask("load_series", key=date["key"])["series"]
+
+        def codes():
+            found = []
+            for number, (event, scope) in enumerate(((lunch, "event"), (date, "event"), (series, "series"))):
+                found.append(self.save(10 + number, event["key"], scope, event, title="Mine")["code"])
+                found.append(self.ask("delete_event", operation_id=f"{20 + number:032x}", key=event["key"], scope=scope, seen=event)["code"])
+            return set(found)
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted):
+                self.assertTrue(self.ask("set_account_enabled", account=ANNA, enabled=False)["ok"])
+                if restarted:
+                    self.helper = self.new_helper()
+                self.assertEqual(codes(), {"account_inactive"})
+                self.ask("set_account_enabled", account=ANNA, enabled=True)
+                # On again, but its events were not read yet.
+                self.assertEqual(self.save(1, lunch["key"], seen=lunch, title="Mine")["code"], "busy")
+                self.helper.sync.run()
+                self.assertEqual(len(self.events("Lunch")), 1)
+        write_state(self.state, [account("account_1", calendar_disabled=True)])
+        self.ask("accounts")
+        self.assertEqual(codes(), {"account_inactive"})
+        write_state(self.state, [])
+        self.ask("accounts")
+        self.assertEqual(codes(), {"account_inactive"})
+        write_state(self.state, [account("account_1")])
+        self.helper.sync.run()
+        self.fake.remove_calendar("google", "home")
+        self.helper.sync.run()
+        self.assertEqual(codes(), {"account_inactive"})
+
+    def test_an_event_deleted_elsewhere_is_not_found(self):
+        event, = self.events("Lunch")
+        with Store(self.data) as store:
+            event_id = store.find(event["key"])["provider_event_id"]
+        self.fake.change_event("google", "home", event_id, None)
+        self.helper.sync.run()
+        self.assertEqual(self.save(1, event["key"], seen=event, title="Mine")["code"], "not_found")
+        self.assertEqual(self.ask("delete_event", operation_id=f"{2:032x}", key=event["key"], scope="event", seen=event)["code"], "not_found")
+
+    def test_a_series_opened_before_a_restart(self):
+        date = self.events("Team")[0]
+        series = self.ask("load_series", key=date["key"])["series"]
+        self.helper = self.new_helper()
+        self.assertTrue(self.save(1, series["key"], "series", series, title="Everyone")["ok"])
+        self.helper.sync.send()
+        self.assertEqual(len(self.events("Everyone")), 4)
+        series = self.ask("load_series", key=date["key"])["series"]
+        self.fake.change_event("google", "home", self.series_id(), {"summary": "Changed elsewhere"})
+        self.helper = self.new_helper()
+        self.assertEqual(self.save(2, series["key"], "series", series, title="Everybody")["code"], "changed_again")
+        self.assertEqual(self.save(3, "unknown", "series", series, title="Everybody")["code"], "changed_again")
+
+    def series_id(self):
+        with Store(self.data) as store:
+            return next(each["series_id"] for each in store.range("2026-03-01", "2026-04-01", "Europe/Zurich")[0] if each["series_id"])
+
+    def test_a_series_that_cannot_be_loaded(self):
+        key = self.events("Team")[0]["key"]
+        self.assertEqual(self.ask("load_series", key="unknown")["code"], "not_found")
+        self.assertEqual(self.ask("load_series", key=self.events("Lunch")[0]["key"])["code"], "bad_request")
+        self.fake.fault(status=403)
+        self.assertEqual(self.ask("load_series", key=key), {"ok": False, "code": "offline", "message": "The provider refused access."})
+        self.addresses["google"], address = "http://127.0.0.1:1", self.addresses["google"]
+        self.assertEqual(self.ask("load_series", key=key)["message"], "No connection.")
+        self.addresses["google"] = address
+        self.fake.change_event("google", "home", self.series_id(), None)
+        self.assertEqual(self.ask("load_series", key=key)["code"], "not_found")
+
+    def test_broken_edits_are_refused(self):
+        event, = self.events("Lunch")
+        good = {"operation_id": "a" * 32, "key": event["key"], "scope": "event", "calendar": None,
+                "fields": {name: event[name] for name in self.FIELDS}, "seen": event}
+        for change in ({"operation_id": "short"}, {"operation_id": "G" * 32}, {"scope": "all"}, {"seen": None}, {"fields": None},
+                       {"key": None}, {"key": None, "calendar": self.home, "scope": "series"}):
+            with self.subTest(**change):
+                self.assertEqual(self.ask("save_event", **{**good, **change})["code"], "bad_request")
+        self.assertEqual(self.save(1, end_time="08:00")["code"], "invalid")
+        self.assertEqual(self.ask("send_edits", operation_ids=[1])["code"], "bad_request")
+        self.assertEqual(self.ask("discard_edit", operation_id=None)["code"], "bad_request")
+        self.assertEqual(self.ask("resolve_conflict", operation_id="a" * 32, choice="keep_mine", shown_version=None,
+                                  new_operation_id=None)["code"], "not_found")
+        self.background.assert_not_called()
+
+    def test_a_conflict_is_shown_and_resolved(self):
+        event, = self.events("Lunch")
+        self.save(1, event["key"], seen=event, title="Brunch")
+        with Store(self.data) as store:
+            event_id = store.find(event["key"])["provider_event_id"]
+        self.fake.change_event("google", "home", event_id, {"location": "Bern", "attendees": [{"email": "lea@example.com"}]})
+        self.helper.sync.send()
+        edit = self.events("Brunch")[0]["edit"]
+        self.assertEqual((edit["state"], edit["choices"], edit["theirs"]["location"]), ("conflict", ["keep_mine", "keep_theirs"], "Bern"))
+        self.assertEqual(edit["theirs"]["guests"], 1)
+        resolve = lambda version: self.ask("resolve_conflict", operation_id=edit["operation_id"], choice="keep_mine",
+                                           shown_version=version, new_operation_id=None)
+        self.assertEqual(resolve("old")["code"], "changed_again")
+        self.assertEqual(resolve(edit["theirs"]["version"]), {"ok": True})
+        self.background.assert_called_with(self.helper._send)
+        self.helper.sync.send()
+        shown, = self.events("Brunch")
+        self.assertEqual((shown["edit"], shown["location"]), (None, "Bern"))
+
+    def test_a_failed_edit_is_sent_again_or_discarded(self):
+        self.fake.fault(method="POST", status=400)
+        self.save(1)
+        self.helper.sync.send()
+        self.assertEqual(self.events("Hike")[0]["edit"]["code"], "refused")
+        self.assertEqual(self.ask("send_edits", operation_ids=[f"{1:032x}"]), {"ok": True})
+        self.background.assert_called_with(self.helper._send)
+        self.helper.sync.send()
+        self.assertIsNone(self.events("Hike")[0]["edit"])
+        self.save(2, title="Walk")
+        with patch("helper.SEND_LOCK_SECONDS", 0.1), SendLock(self.data):
+            self.assertEqual(self.ask("discard_edit", operation_id=f"{2:032x}")["code"], "busy")
+        self.assertEqual(self.ask("discard_edit", operation_id=f"{2:032x}"), {"ok": True})
+        self.helper.sync.send()
+        self.assertEqual((self.events("Walk"), len(self.fake.writes)), ([], 2))
 
 
 RUN = """
@@ -411,6 +628,25 @@ class SyncingTest(HelperCase):
         self.fake.requests.clear()
         self.assertEqual(shown(reply()), (["Lunch with Lea"], {**old, "loading": False}))
         self.assertEqual(self.fake.requests, [])
+
+    def test_a_save_is_sent_at_once_while_the_window_stays_usable(self):
+        self.send("sync")
+        self.send("hello")
+        self.wait(self.status(syncing=False))
+        self.fake.fault(method="POST", delay=1.5)
+        self.assertTrue(self.send("save_event", operation_id="a" * 32, key=None, scope="event", calendar=model.key(ANNA, "home"),
+                                  fields=EditTest.FIELDS, seen=None)["ok"])
+        deadline = time.monotonic() + 10
+        while not self.fake.writes and time.monotonic() < deadline:
+            time.sleep(0.01)
+        began = time.monotonic()
+        self.assertIn("Hike", self.month()[0])
+        self.send("accounts")
+        self.assertLess(time.monotonic() - began, 1)
+        self.assertIsNone(self.fake.writes[0]["status"])
+        self.wait(self.status(syncing=False, waiting=0))
+        shown = next(each for each in self.send("range", generation=1, start="2026-03-12", end="2026-03-13")["events"])
+        self.assertEqual((shown["title"], shown["edit"], len(self.fake.writes)), ("Hike", None, 1))
 
     def test_the_end_does_not_wait_for_a_request(self):
         for how in ("end of the input", "signal"):

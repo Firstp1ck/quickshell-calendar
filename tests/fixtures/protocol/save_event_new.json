@@ -21,5 +21,6 @@
     },
     "seen": null
   },
+  "pushes": [{"event": "changed", "what": ["accounts", "events"]}],
   "reply": {"reply": 14, "ok": true, "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
 }

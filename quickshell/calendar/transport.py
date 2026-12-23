@@ -1,4 +1,4 @@
-"""JSON requests to one provider for one account.
+"""JSON requests to one provider for one account. Reads are repeated after a temporary problem, writes never.
 
 An error carries a code and a status only: never a token, an address or an answer.
 """
@@ -22,11 +22,13 @@ AT_ONCE = 3
 MAX_PAGES = 20
 # A provider that asks for a longer pause is left alone until the next sync.
 MAX_PAUSE_SECONDS = 30
+# Any other status says nothing certain about a change, also when it means success.
+DONE = {"POST": (200, 201), "PATCH": (200,), "DELETE": (204,)}
 RATE_LIMITS = {"rateLimitExceeded", "userRateLimitExceeded"}
 
 
 class ProviderError(RuntimeError):
-    """`code` is one of the account problems in docs/protocol.md, `status` the HTTP status if there was one."""
+    """`code` is one of the problems in docs/protocol.md, `status` the HTTP status if there was one."""
 
     def __init__(self, code, status=None):
         super().__init__(f"{code} {status}" if status else code)
@@ -64,34 +66,50 @@ class Transport:
             raise ProviderError("provider_error")
         if query:
             url += "?" + urlencode(query)
-        renewed, tries = False, 0
-        while True:
-            token = self.access.token()
-            status, reply_headers, body = self._send(url, token, headers or {})
-            self.answered = True
+        for tries in range(1, TRIES + 1):
+            status, reply_headers, body = self._ask(url, headers)
             if status == 200:
                 return _json(body)
-            if status == 401 and renewed:
-                self.access.refused_again(token)
-                raise ProviderError("sign_in_needed", 401)
-            if status == 401:
-                self.access.renew(token)
-                renewed = True
-                continue
-            tries += 1
-            limited = status == 429 or status == 403 and _google_reasons(body) & RATE_LIMITS
+            limited = _is_limited(status, body)
             pause = _pause(reply_headers.get("Retry-After"), tries)
             if not (limited or status >= 500) or tries == TRIES or pause > MAX_PAUSE_SECONDS:
                 raise ProviderError("no_access" if status in (403, 404, 410) and not limited else "provider_error", status)
             if self.stop.wait(pause):
                 raise Stopped
 
+    def write(self, method, path, body=None, query=None, headers=None):
+        """Send one change, once. Return the answer, or None when it is empty.
+
+        See not_applied() for what an error says about the change.
+        """
+        url = self.address + path + ("?" + urlencode(query) if query else "")
+        status, _, answer = self._ask(url, {"Content-Type": "application/json", **(headers or {})}, method,
+                                      None if body is None else json.dumps(body).encode())
+        if status in DONE[method]:
+            return _json(answer) if answer else None
+        if _is_limited(status, answer) or status == 408 or not 400 <= status < 500:
+            raise ProviderError("provider_error", status)
+        raise ProviderError("no_access" if status in (403, 404, 410) else "refused", status)
+
+    def _ask(self, url, headers=None, method="GET", data=None):
+        """Send a request, and once more with another token after a 401, which means that nothing was done."""
+        for renewed in (False, True):
+            token = self.access.token()
+            answer = self._send(url, token, headers or {}, method, data)
+            self.answered = True
+            if answer[0] != 401:
+                return answer
+            if not renewed:
+                self.access.renew(token)
+        self.access.refused_again(token)
+        raise ProviderError("sign_in_needed", 401)
+
     @cached_property
     def _opener(self):
         secure = [_Https(context=hostenv.tls_context())] if self.address.startswith("https:") else []
         return build_opener(_NoRedirect, _Http, *secure)
 
-    def _send(self, url, token, headers):
+    def _send(self, url, token, headers, method, data):
         """Answer within TIMEOUT_SECONDS, however slowly the parts of an answer arrive.
 
         The request runs in a thread of its own, because urllib limits only each single wait, and the search for
@@ -104,7 +122,7 @@ class Transport:
 
             def run():
                 try:
-                    answer.set_result(self._exchange(url, token, headers, line))
+                    answer.set_result(self._exchange(url, token, headers, method, data, line))
                 except Exception as exc:
                     answer.set_exception(exc)
             threading.Thread(target=run, daemon=True).start()
@@ -113,9 +131,9 @@ class Transport:
             except TimeoutError:
                 raise ProviderError("provider_error" if line.cut() else "offline") from None
 
-    def _exchange(self, url, token, headers, line):
+    def _exchange(self, url, token, headers, method, data, line):
         try:
-            request = Request(url, headers={"Authorization": f"Bearer {token}", **headers})
+            request = Request(url, data, {"Authorization": f"Bearer {token}", **headers}, method=method)
             request.line = line
             with self._opener.open(request, timeout=TIMEOUT_SECONDS) as reply:
                 # Unlike read1(), this raises an error for an answer that is shorter than announced.
@@ -124,7 +142,8 @@ class Transport:
             with error:
                 return error.code, error.headers, _error_body(error)
         except URLError:
-            raise ProviderError("offline") from None
+            # The connection can also break while the request is being sent, and then it may have arrived.
+            raise ProviderError("provider_error" if line.complete else "offline") from None
         except (HTTPException, OSError, ValueError):
             # A ValueError may quote the token or the address.
             raise ProviderError("provider_error") from None
@@ -207,6 +226,23 @@ def _json(body):
     if not isinstance(answer, dict):
         raise ProviderError("provider_error", 200)
     return answer
+
+
+def own_answer(answer, name, value):
+    """The answer to a change, unless it is about another event."""
+    if answer[name] != value:
+        raise ProviderError("provider_error", 200)
+    return answer
+
+
+def not_applied(error):
+    """Whether a failed write surely changed nothing. Otherwise the provider has to be asked what it has."""
+    return error.code in ("offline", "sign_in_needed", "refused") or error.status is not None and 400 <= error.status < 500 \
+        and error.status != 408
+
+
+def _is_limited(status, body):
+    return status == 429 or status == 403 and bool(_google_reasons(body) & RATE_LIMITS)
 
 
 def _google_reasons(body):

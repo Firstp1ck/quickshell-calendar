@@ -1,5 +1,6 @@
 {
   "wave": "3",
   "request": {"id": 22, "request": "discard_edit", "operation_id": "44444444444444444444444444444444"},
+  "pushes": [{"event": "changed", "what": ["accounts", "events"]}],
   "reply": {"reply": 22, "ok": true}
 }

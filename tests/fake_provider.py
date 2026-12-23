@@ -62,6 +62,11 @@ def merge(old, new):
     return result
 
 
+def without_nulls(body):
+    """A new event has no field that was sent as null."""
+    return {name: without_nulls(value) if isinstance(value, dict) else value for name, value in body.items() if value is not None}
+
+
 def parse(value):
     """Read a provider's start or end as an aware moment. Dates count as midnight UTC."""
     if value.get("date"):
@@ -202,6 +207,10 @@ class Google(Provider):
                 raise Failure(400)
         if parse(data["end"]) < parse(data["start"]):
             raise Failure(400)
+        reminders = data.get("reminders") or {}
+        overrides = reminders.get("overrides") or []
+        if len(overrides) > 5 or overrides and reminders.get("useDefault"):
+            raise Failure(400)
 
     def is_series(self, data):
         return bool(data.get("recurrence"))
@@ -243,6 +252,10 @@ class Google(Provider):
             entries, following = self.page(entries, int(query.get("maxResults", 100)), {"page": query.get("pageToken", "0")})
             return 200, {"kind": "calendar#calendarList", "items": entries,
                          **({"nextPageToken": str(following)} if following else {})}
+        if path[:3] == ["users", "me", "calendarList"] and len(path) == 4 and method == "GET":
+            calendar = self.calendar(path[3])
+            return 200, {"kind": "calendar#calendarListEntry", "id": path[3], "summary": calendar["name"],
+                         "defaultReminders": calendar["default_reminders"]}
         if path[0] != "calendars" or len(path) not in (2, 3, 4) or (len(path) > 2 and path[2] != "events"):
             raise Failure(404)
         calendar = self.calendar(path[1])
@@ -257,7 +270,7 @@ class Google(Provider):
                 raise Failure(409)
             if body.get("id") and not re.fullmatch(r"[a-v0-9]{5,1024}", body["id"]):
                 raise Failure(400)
-            return 200, self.show(self.add(path[1], body))
+            return 200, self.show(self.add(path[1], without_nulls(body)))
         if len(path) == 4:
             return self.one(method, path[1], path[3], body, headers)
         raise Failure(404)
@@ -415,11 +428,13 @@ class Microsoft(Provider):
     def create(self, calendar_id, calendar, body, prefer):
         if not calendar["writable"]:
             raise Failure(403)
-        transaction = body.get("transactionId")
-        for item in calendar["events"].values():
-            if transaction and not item.deleted and item.data.get("transactionId") == transaction:
-                return self.show(item, prefer=prefer)
-        return self.show(self.add(calendar_id, {key: value for key, value in body.items() if key != "id"}), prefer=prefer)
+        # Measured only for the same request twice in a row, so any other change ends it.
+        last = calendar["events"].get(calendar.get("last_created"))
+        if last and not last.deleted and body.get("transactionId") and last.data.get("transactionId") == body["transactionId"]:
+            return self.show(last, prefer=prefer)
+        item = self.add(calendar_id, {key: value for key, value in body.items() if key != "id"})
+        calendar["last_created"] = item.id
+        return self.show(item, prefer=prefer)
 
     def one(self, method, calendar_id, event_id, body, headers, prefer):
         if calendar_id is None:
@@ -432,6 +447,7 @@ class Microsoft(Provider):
             return 200, self.show(item, start, data, prefer)
         if not self.calendar(calendar_id)["writable"]:
             raise Failure(403)
+        self.calendar(calendar_id).pop("last_created", None)
         if method == "DELETE":
             # An outdated If-Match is ignored here, unlike everywhere else.
             if start:

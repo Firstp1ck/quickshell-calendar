@@ -26,23 +26,23 @@ A failed request answers `{"reply", "ok": false, "code", "message"}`. `message` 
 
 | Code | Meaning | Wave |
 | --- | --- | --- |
-| `bad_request` | Not JSON, or a field is missing or has the wrong type | 1 |
+| `bad_request` | Not JSON, a field is missing or has the wrong type, or the `scope` is not the one of the open edit | 1 |
 | `unknown_request` | The helper does not know this `request` | 1 |
 | `invalid` | A date, time or text cannot be used; see `field` | 1 |
 | `not_found` | The event, calendar, account or conflict no longer exists | 1 |
-| `busy` | An edit is being sent, or another process is reading the accounts; try again in a moment | 1 |
+| `busy` | An edit is being sent, another process is reading the accounts, or the calendar of an opened event was not read again yet; try again in a moment | 1 |
 | `settings_changed` | The settings file changed since it was read; ask for `settings` again | 1 |
 | `database` | The database cannot be used, for example because a newer version wrote it | 1 |
 | `internal` | An unexpected error | 1 |
 | `bad_link` | The event has no link that may be opened | 2a |
 | `view_only` | The event, its notes or its calendar cannot be changed | 3 |
-| `account_inactive` | The account of the calendar is switched off | 3 |
+| `account_inactive` | The account of the calendar is switched off, signed out or removed, or the calendar of an opened event is no longer available | 3 |
 | `conflict_open` | The user has to choose a version of this event first | 3 |
 | `pending_delete` | The event is waiting to be deleted; discard that first | 3 |
 | `series_busy` | A whole-series edit and any other open edit of that series exclude each other. Two different single dates can both have an open edit. | 3 |
 | `series_view_only` | This series cannot be edited as a whole | 3 |
 | `repeat_fixed` | The repeat rule of an existing event cannot be changed | 3 |
-| `offline` | Loading a series needs a connection | 3 |
+| `offline` | The series could not be read from the provider. `message` says why, for example no connection or a missing sign-in. | 3 |
 | `changed_again` | What the window showed is out of date, and the request was not stored. For a conflict or an event, the next `range` or `accounts` reply has the new version. For a whole series, send `load_series` again. For the draft of a new event that was sent in the meantime, open the event from the next `range` reply; a new series is then shown as its dates. | 3 |
 | `missing_program` | A program is not installed; `message` names the package | 2a (`open_link`), 4 (`open_accounts`) |
 
@@ -91,12 +91,12 @@ An event with an edit already shows the wanted values. A whole-series edit appea
 | `code`, `message` | text or null | Why the edit is `failed`, or why it is still `waiting`. `series_busy` can come with any state except `sending`. Both null or both set. |
 | `changed` | list | For an update: which of `title`, `location`, `notes`, `reminders`, `times` the user changed. Otherwise empty. |
 | `choices` | list | Only for `conflict`: which `choice` values `resolve_conflict` accepts. Every edit can also be discarded. |
-| `theirs` | object or null | Only for `conflict`: the version found at the provider, with `version`, `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`, `reminders`. Null in a conflict means the event was deleted elsewhere. |
+| `theirs` | object or null | Only for `conflict`: the version found at the provider, with `version`, `guests`, `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`, `reminders`. Null in a conflict means the event was deleted elsewhere. When `guests` is above 0, `keep_mine` and `delete_anyway` notify them, with the same exception for nothing but other `reminders`. |
 | `calendar_name`, `account_label` | text | Names to show even after the calendar or account was removed |
 
-- `waiting` is sent on its own when the account is active and online.
+- `waiting` is sent on its own when the account is active and online. A new event that was deleted while its request had no answer also stays `waiting`, until it was found and deleted, or was not found ten minutes after the request.
 - `held` belongs to an account that was removed and added again. It is sent only after `send_edits`. Saving it again or resolving its conflict does not release it.
-- `failed` was refused, or its result is unclear. It is sent again only after `send_edits` or another save. With the code `series_busy` it stays `failed` until the other edit of the series was sent or discarded.
+- `failed` was refused, or its result is unclear. It is sent again only after `send_edits` or another save. A new Microsoft event with the code `unclear` may exist already, so only `send_edits` lets it be sent once more, after another look. With the code `series_busy` it stays `failed` until the other edit of the series was sent or discarded.
 - `conflict` needs `resolve_conflict` or `discard_edit`. `choices` is `["keep_mine", "keep_theirs"]` for an update, `["delete_anyway", "keep_theirs"]` for a delete, `["create_again"]` when an event was deleted elsewhere, and empty when a whole series was.
 
 Edit codes: `refused`, `no_access`, `unclear`, `offline`, `provider_error`, `series_busy`.
@@ -153,7 +153,7 @@ Events of hidden calendars are left out.
 
 ### `event` (wave 4)
 
-Field: `key`. Reply: `event`, the complete event object as in `range`, whatever its date and also when its calendar is hidden. The operation ID of a new event finds the event that came out of it. For a series that is its first stored date. Right after a new series was sent its dates are not stored yet, so the reply is `not_found` until they were read.
+Fields: `key`, and `calendar` of the event as last seen. Reply: `event`, the complete event object as in `range`, whatever its date and also when its calendar is hidden. The operation ID of a new event finds the event that came out of it. For a series that is its first stored date. Right after a new series was sent its dates are not stored yet, so the reply is `not_found` until they were read. `account_inactive` means that the account or calendar is not available, which says nothing about the event.
 
 ### `set_calendar_visible` (wave 1)
 
@@ -165,7 +165,7 @@ Fields: `account`, `enabled`. Switching off removes the stored events and keeps 
 
 ### `sync` (wave 2a)
 
-No fields. Starts sending waiting edits (from wave 3 on) and reading. Reply: `started`, false when another read is already running. Progress arrives as `status` and `changed`.
+No fields. Sends the waiting edits and then reads. Reply: `started`, false when another read is already running. Progress arrives as `status` and `changed`.
 
 ### `open_link` (wave 2a)
 
@@ -185,24 +185,26 @@ Field: `key`. Opens the event in the browser. The reply has no more fields.
 Changed `reminders` are refused with `invalid` and the field `reminders` when the provider of the calendar cannot store them. Values the user left alone are never checked.
 
 - Each value is a whole number from 0 to 40320, which is four weeks.
-- `google` takes up to five values, and null.
+- `google` takes up to five values, and null, which also replaces the event's own e-mail reminders by the calendar's.
 - `ms_graph` takes one value at most, and null only for a new event. An existing event cannot go back to the calendar's default.
 
-Reply: `key`. The edit is stored when the reply arrives; sending follows. With `scope` `series`, `start_date`, `end_date`, `all_day` and `repeat` must stay as they were.
+Reply: `key`. The edit is stored when the reply arrives; sending follows by itself, and its result arrives as `changed`. With `scope` `series`, `start_date`, `end_date`, `all_day` and `repeat` must stay as they were.
 
-`not_found` means the event was deleted elsewhere while the editor was open. The draft can be saved as a new event with `key` null and a new `operation_id`.
+When the event has an open edit, `scope` has to be the `scope` in its `edit`. Any other one is refused with `bad_request`, so that a request for one date never changes the edit of the whole series. An open edit with the `scope` `series` is saved or deleted with the event object from `accounts` as `seen`, without `load_series` and without a connection. A new repeating event has the `scope` `event` until the provider confirmed it; if that happened while the editor was open, the reply is `changed_again`.
+
+`not_found` means the event was deleted elsewhere while the editor was open. The draft can be saved as a new event with `key` null and a new `operation_id`. An event that is only not stored is never called deleted, because a new event would then be a copy: `account_inactive` means its account or calendar is not available, and `busy` that the account was switched on again but the days of the event were not read yet. Keep the draft in both cases.
 
 ### `delete_event` (wave 3)
 
-Fields: `operation_id`, `key`, `scope` and `seen` as above. Reply: `key`. A new event that was never sent is gone at once.
+Fields: `operation_id`, `key`, `scope` and `seen` as above, with the same refusals. Reply: `key`. A new event that was never sent is gone at once.
 
 ### `load_series` (wave 3)
 
-Field: `key` of one date of the series. Reads the series from the provider. Reply: `series`, the series itself and not the clicked date, as an event object with the series' own `key`, `version`, first date and times, `repeat` null and `edit` null. Use it for the editor and as `seen`.
+Field: `key` of one date of the series, or of the series itself while one of its dates is known. Reads the series from the provider. Reply: `series`, the series itself and not the clicked date, as an event object with the series' own `key`, `version`, first date and times, `repeat` null and `edit` null. Use it for the editor and as `seen`.
 
 ### `resolve_conflict` (wave 3)
 
-Fields: `operation_id`, `choice`, `shown_version` (`theirs.version`, or null when `theirs` was null), and `new_operation_id`, a new operation ID for `create_again`, otherwise null. The reply has no more fields.
+Fields: `operation_id`, `choice`, `shown_version` (`theirs.version`, or null when `theirs` was null), and `new_operation_id`, a new operation ID for `create_again`, otherwise null. Fails with `view_only` when the version found cannot be changed, or not its notes and the edit writes them; `keep_theirs` and `discard_edit` still work. The reply has no more fields.
 
 ### `discard_edit` (wave 3)
 

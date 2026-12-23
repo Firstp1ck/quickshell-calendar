@@ -21,7 +21,11 @@ from version import __version__
 
 FIXTURES = {path.stem: json.loads(path.read_text()) for path in sorted((ROOT / "tests/fixtures/protocol").glob("*.json"))}
 DOCUMENT = (ROOT / "docs/protocol.md").read_text()
-LATER = {"save_event", "delete_event", "load_series", "resolve_conflict", "discard_edit", "send_edits"}
+# The series that the dates of the team meeting in the sample month belong to.
+TEAM = model.event(
+    provider_event_id="team", version='"team-7"', title="Team meeting", location="Online", notes="Join online: room 4", all_day=False,
+    starts="2026-01-05T08:00:00Z", ends="2026-01-05T08:45:00Z", zone=sample_month.ZONE, series_id="team", guests=6, reminders=[],
+    link="https://calendar.example.com/team", notes_view_only="online_meeting")
 
 
 def events_in(value):
@@ -40,17 +44,21 @@ class ProtocolTest(unittest.TestCase):
             write_state(state, sample_month.GOA_ACCOUNTS)
             # At this moment every stored month is fresh, so that nothing is read.
             with patch.dict(os.environ, TZ=sample_month.ZONE, XDG_CONFIG_HOME=folder, FAKE_BUSCTL_STATE=str(state)), \
-                    patch("model.now", return_value=sample_month.READ_AT):
+                    patch("model.now", return_value=sample_month.READ_AT), patch.object(Helper, "background") as background, \
+                    patch("sync.Sync.read_series", return_value=TEAM):
                 sample_month.seed(Path(folder) / "data")
                 output = io.BytesIO()
                 helper = Helper(Path(folder) / "data", Goa(str(ROOT / "tests/fake_busctl.py")), output, {})
-                ready = [each for each in FIXTURES.values() if (each["wave"] == "1" or "event" in each.get("reply", ())) and "request" in each]
+                ready = [each for each in FIXTURES.values()
+                         if (each["wave"] in ("1", "3") or "event" in each.get("reply", ())) and "request" in each]
                 ready.sort(key=lambda each: each["request"]["id"])
                 # test_helper.py covers those that start something outside the helper.
                 self.assertEqual({each["request"]["request"] for each in ready} | {"sync", "open_link", "open_accounts"}, {*helper.requests, "dance"})
+                sending = {"save_event", "delete_event", "resolve_conflict", "send_edits"}
                 for fixture in ready:
                     output.seek(0)
                     output.truncate()
+                    background.reset_mock()
                     helper.answer(json.dumps(fixture["request"]).encode())
                     expected = dict(fixture["reply"])
                     if "version" in expected:
@@ -58,6 +66,7 @@ class ProtocolTest(unittest.TestCase):
                     with self.subTest(request=fixture["request"]["request"]):
                         self.assertEqual([json.loads(line) for line in output.getvalue().splitlines()],
                                          [*fixture.get("pushes", []), expected])
+                        self.assertEqual(background.call_count, int(fixture["request"]["request"] in sending and expected["ok"]))
 
     def test_status_is_like_the_fixture(self):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, TZ=sample_month.ZONE):
@@ -72,8 +81,8 @@ class ProtocolTest(unittest.TestCase):
 
     def test_every_request_and_push_has_a_fixture(self):
         requests = {each["request"]["request"] for each in FIXTURES.values() if "request" in each}
-        self.assertEqual(requests - {"dance"}, LATER | {
-            "sync", "open_link", "event", "open_accounts", "hello", "accounts", "calendars", "range", "set_calendar_visible", "set_account_enabled", "settings", "save_settings"})
+        self.assertEqual(requests - {"dance"}, {
+            "save_event", "delete_event", "load_series", "resolve_conflict", "discard_edit", "send_edits", "sync", "open_link", "event", "open_accounts", "hello", "accounts", "calendars", "range", "set_calendar_visible", "set_account_enabled", "settings", "save_settings"})
         self.assertEqual({each["push"]["event"] for each in FIXTURES.values() if "push" in each}, {"changed", "status"})
         for name, fixture in FIXTURES.items():
             with self.subTest(fixture=name):
@@ -103,7 +112,7 @@ class ProtocolTest(unittest.TestCase):
                     self.check(each["edit"], edit)
                     theirs = each["edit"]["theirs"]
                     if theirs:
-                        self.check(theirs, {name: event[name] for name in ("version", *model.TEXTS, *model.LOCAL_TIMES, "reminders")})
+                        self.check(theirs, {name: event[name] for name in ("version", "guests", *model.TEXTS, *model.LOCAL_TIMES, "reminders")})
 
     def check(self, value, shape):
         self.assertEqual(set(value), set(shape))

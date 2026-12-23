@@ -1,6 +1,8 @@
+import os
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "quickshell/calendar")]
@@ -139,6 +141,96 @@ class MicrosoftTest(unittest.TestCase):
         with self.assertRaises(ProviderError) as caught:
             self.client.event("home/1", event_id)
         self.assertEqual((caught.exception.code, caught.exception.status), ("no_access", 404))
+
+
+class WriteTest(unittest.TestCase):
+    """The requests that change something, and what the provider made of them."""
+
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, TZ="Europe/Zurich"))
+        self.fake = self.enterContext(FakeProvider())
+        self.fake.add_calendar("ms_graph", "home/1", "Home", main=True)
+        self.client = Microsoft(Transport(self.fake.microsoft, Access("marker-token-1")))
+
+    @staticmethod
+    def wanted(**changes):
+        return {"title": "Hike", "location": "Rigi", "notes": "Bring water", "all_day": False, "starts": "2026-03-10T11:00:00Z",
+                "ends": "2026-03-10T12:00:00Z", "zone": "Europe/Zurich", "repeat": None, "reminders": None, **changes}
+
+    ALL_DAY = {"all_day": True, "starts": "2026-03-10", "ends": "2026-03-11", "zone": None}
+
+    def create(self, **changes):
+        event = self.client.create("home/1", f"{len(self.fake.writes):032x}", self.wanted(**changes))
+        return event, self.fake.writes[-1]["body"]
+
+    def test_create(self):
+        event, body = self.create()
+        self.assertEqual(body, {
+            "transactionId": "0" * 32, "subject": "Hike", "location": {"displayName": "Rigi"},
+            "body": {"contentType": "text", "content": "Bring water"}, "isAllDay": False,
+            "start": {"dateTime": "2026-03-10T12:00:00", "timeZone": "Europe/Zurich"},
+            "end": {"dateTime": "2026-03-10T13:00:00", "timeZone": "Europe/Zurich"}})
+        self.assertEqual((event["create_id"], event["starts"], event["notes"]), ("0" * 32, "2026-03-10T11:00:00Z", "Bring water"))
+        event, body = self.create(**self.ALL_DAY)
+        self.assertEqual((body["start"]["dateTime"], body["end"]["dateTime"], event["starts"], event["ends"]),
+                         ("2026-03-10T00:00:00", "2026-03-11T00:00:00", "2026-03-10", "2026-03-11"))
+
+    def test_repeat_rules(self):
+        for more, every, until, pattern, limits in (
+                ({}, "day", None, {"type": "daily"}, {"type": "noEnd"}),
+                ({}, "week", "2026-04-07", {"type": "weekly", "daysOfWeek": ["tuesday"], "firstDayOfWeek": "monday"},
+                 {"type": "endDate", "endDate": "2026-04-07"}),
+                (self.ALL_DAY, "month", None, {"type": "absoluteMonthly", "dayOfMonth": 10}, {"type": "noEnd"}),
+                (self.ALL_DAY, "year", "2030-03-10", {"type": "absoluteYearly", "dayOfMonth": 10, "month": 3},
+                 {"type": "endDate", "endDate": "2030-03-10"})):
+            with self.subTest(every=every):
+                self.assertEqual(self.create(repeat={"every": every, "until": until}, **more)[1]["recurrence"], {
+                    "pattern": {**pattern, "interval": 1},
+                    "range": {**limits, "startDate": "2026-03-10", "recurrenceTimeZone": "Europe/Zurich"}})
+
+    def test_the_first_day_of_a_series_is_the_local_one(self):
+        body = self.create(starts="2026-03-09T23:30:00Z", ends="2026-03-10T00:30:00Z", repeat={"every": "week", "until": None})[1]
+        self.assertEqual((body["recurrence"]["range"]["startDate"], body["recurrence"]["pattern"]["daysOfWeek"]), ("2026-03-10", ["tuesday"]))
+
+    def test_both_instants_of_the_hour_that_repeats(self):
+        for starts in ("2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z"):
+            self.assertEqual(self.create(starts=starts, ends="2026-10-25T03:00:00Z")[0]["starts"], starts)
+
+    def test_a_windows_zone_name_is_sent_back(self):
+        data = graph("Team", "2026-03-04T09:00:00", "2026-03-04T09:30:00", recurrence=WEEKLY)
+        data["start"]["timeZone"] = data["end"]["timeZone"] = "W. Europe Standard Time"
+        series_id = self.fake.add_event("ms_graph", "home/1", data)
+        series = self.client.series("home/1", series_id)
+        event = self.client.update("home/1", series_id, series["version"], {
+            "all_day": False, "starts": "2026-03-04T08:30:00Z", "ends": "2026-03-04T09:00:00Z", "zone": series["zone"]}, 0, True)
+        body = self.fake.writes[-1]["body"]
+        self.assertEqual(body, {"isAllDay": False, "start": {"dateTime": "2026-03-04T09:30:00", "timeZone": "W. Europe Standard Time"},
+                                "end": {"dateTime": "2026-03-04T10:00:00", "timeZone": "W. Europe Standard Time"}})
+        self.assertEqual((event["starts"], event["zone"]), ("2026-03-04T08:30:00Z", "W. Europe Standard Time"))
+
+    def test_a_series_never_moves_into_utc(self):
+        with self.assertRaises(ProviderError) as caught:
+            self.client.update("home/1", "series", 'W/"1"', {"all_day": False, "starts": "2026-10-25T01:30:00Z",
+                                                             "ends": "2026-10-25T02:30:00Z", "zone": "Europe/Zurich"}, 0, True)
+        self.assertEqual((caught.exception.code, self.fake.requests), ("refused", []))
+
+    def test_an_outdated_change_is_refused(self):
+        event_id = self.fake.add_event("ms_graph", "home/1", graph("Lunch"))
+        with self.assertRaises(ProviderError) as caught:
+            self.client.update("home/1", event_id, 'W/"0"', {"title": "Brunch"}, 0, False)
+        self.assertEqual((caught.exception.status, self.fake.event("ms_graph", "home/1", event_id)["subject"]), (412, "Lunch"))
+
+    def test_what_became_of_a_create(self):
+        for more in ({}, self.ALL_DAY, {"starts": "2026-03-10T23:30:00Z", "ends": "2026-03-11T00:30:00Z"}):
+            with self.subTest(**more):
+                number = f"{len(self.fake.writes):032x}"
+                for day in ("09", "10", "11"):
+                    self.fake.add_event("ms_graph", "home/1", graph("Other", f"2026-03-{day}T10:00:00", f"2026-03-{day}T11:00:00"))
+                self.assertIsNone(self.client.created("home/1", number, self.wanted(**more)))
+                self.create(**more)
+                self.fake.page_size = 1
+                self.assertEqual(self.client.created("home/1", number, self.wanted(**more))["title"], "Hike")
+                self.fake.page_size = None
 
 
 if __name__ == "__main__":

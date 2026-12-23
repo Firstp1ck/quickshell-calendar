@@ -272,7 +272,7 @@ Rectangle {
             return
         }
         // It is on another day or hidden, or a new event got another key when it was sent.
-        send("event", {key: key}, reply => {
+        send("event", {key: key, calendar: opened.calendar}, reply => {
             if (opened?.key !== key) return true
             if (reply.ok) takeOpened(reply.event)
             if (reply.code !== "not_found") return

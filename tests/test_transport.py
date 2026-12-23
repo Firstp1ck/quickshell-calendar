@@ -2,6 +2,7 @@ from email.utils import formatdate
 import os
 from pathlib import Path
 import socket
+import struct
 import sys
 import threading
 import time
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "quickshell/calendar")]
 from fake_provider import FakeProvider
 from hostenv import CertificateError
-from transport import MAX_PAGES, ProviderError, Stopped, Transport, read_pages
+from transport import MAX_PAGES, ProviderError, Stopped, Transport, not_applied, read_pages
 
 
 class Access:
@@ -249,6 +250,90 @@ class TransportTest(unittest.TestCase):
             with self.subTest(pages=pages), self.assertRaises(ProviderError) as caught:
                 read_pages(lambda _position, left=iter(pages): next(left), "items", "next")
             self.assertEqual((caught.exception.code, caught.exception.status), ("provider_error", 200))
+
+
+class WriteTest(unittest.TestCase):
+    """A change is sent once. The error tells whether it can have arrived."""
+
+    def setUp(self):
+        self.fake = self.enterContext(FakeProvider())
+        self.fake.add_calendar("google", "home", "Home")
+        self.transport = Transport(self.fake.google, Access("marker-token-1", "marker-token-2", "marker-token-3"))
+
+    def write(self):
+        return self.transport.write("POST", "/calendars/home/events", {
+            "id": "abcde", "start": {"date": "2026-03-10"}, "end": {"date": "2026-03-11"}}, {"sendUpdates": "none"})
+
+    def failure(self, **fault):
+        self.fake.writes.clear()
+        self.fake.fault(**fault)
+        with self.assertRaises(ProviderError) as caught:
+            self.write()
+        self.assertEqual(len(self.fake.writes), 1)
+        return caught.exception.code, not_applied(caught.exception)
+
+    def test_an_answer(self):
+        self.assertEqual(self.write()["id"], "abcde")
+        write, = self.fake.writes
+        self.assertEqual((write["query"], write["headers"]["Content-Type"]), ({"sendUpdates": "none"}, "application/json"))
+        self.assertIsNone(self.transport.write("DELETE", "/calendars/home/events/abcde"))
+
+    def test_a_refusal_changed_nothing(self):
+        for status, reason, code in ((400, None, "refused"), (409, None, "refused"), (412, None, "refused"), (403, None, "no_access"),
+                                     (404, None, "no_access"), (410, None, "no_access"), (429, None, "provider_error"),
+                                     (403, "rateLimitExceeded", "provider_error")):
+            with self.subTest(status=status, reason=reason):
+                self.assertEqual(self.failure(status=status, reason=reason), (code, True))
+
+    def test_everything_else_may_have_arrived(self):
+        for fault in ({"status": 500}, {"status": 503}, {"status": 408}, {"status": 302, "headers": {"Location": "/"}}, {"drop": True}):
+            with self.subTest(**fault):
+                self.assertFalse(self.failure(**fault)[1])
+        with patch("transport.TIMEOUT_SECONDS", 0.3):
+            self.assertEqual(self.failure(delay=1), ("provider_error", False))
+
+    def test_only_the_expected_success_settles_a_change(self):
+        for method, statuses in (("POST", (202, 204)), ("PATCH", (201, 202, 204)), ("DELETE", (200, 202))):
+            for status in statuses:
+                with self.subTest(method=method, status=status):
+                    self.fake.fault(method=method, status=status)
+                    with self.assertRaises(ProviderError) as caught:
+                        self.transport.write(method, "/calendars/home/events/abcde", {})
+                    self.assertEqual((caught.exception.code, not_applied(caught.exception)), ("provider_error", False))
+
+    def test_no_connection(self):
+        self.transport.address = "http://127.0.0.1:1"
+        with self.assertRaises(ProviderError) as caught:
+            self.write()
+        self.assertEqual((caught.exception.code, not_applied(caught.exception), self.transport.answered), ("offline", True, False))
+
+    def test_a_connection_that_breaks_while_sending(self):
+        # The provider may have read enough of it.
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        server.settimeout(5)
+
+        def hang_up():
+            connection, _ = server.accept()
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            connection.recv(100)
+            connection.close()
+        thread = threading.Thread(target=hang_up, daemon=True)
+        thread.start()
+        self.transport.address = f"http://127.0.0.1:{server.getsockname()[1]}"
+        with self.assertRaises(ProviderError) as caught:
+            self.transport.write("POST", "/calendars/home/events", {"description": "x" * 20_000_000})
+        thread.join(5)
+        self.assertEqual((caught.exception.code, not_applied(caught.exception)), ("provider_error", False))
+
+    def test_a_new_token_after_a_401(self):
+        self.fake.tokens = {"marker-token-2"}
+        self.assertEqual(self.write()["id"], "abcde")
+        self.assertEqual([each["status"] for each in self.fake.writes], [401, 200])
+        self.fake.tokens = set()
+        with self.assertRaises(ProviderError) as caught:
+            self.write()
+        self.assertEqual((caught.exception.code, not_applied(caught.exception)), ("sign_in_needed", True))
 
 
 if __name__ == "__main__":

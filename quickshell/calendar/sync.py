@@ -1,4 +1,7 @@
-"""Reading accounts, calendars and events into the store. Nothing here writes to a provider."""
+"""One pass over the accounts: send the waiting edits, then read calendars and events into the store.
+
+Only send() can write to a provider, and only what is in the outbox.
+"""
 from collections import defaultdict
 from datetime import datetime
 import sys
@@ -7,9 +10,10 @@ import time
 import google
 from goa import GoaError, SignInNeeded
 from hostenv import CertificateError
-from locks import Busy
+from locks import Busy, SendLock
 import microsoft
 import model
+from send import ACCOUNT_PROBLEMS, Replaced, Sender
 from store import Outdated, Store
 from transport import AT_ONCE, ProviderError, Stopped, Transport
 
@@ -20,6 +24,8 @@ MONTHS_BACK, MONTHS_AHEAD = 1, 6
 READ_TRIES = 3
 # After a failure, viewing the same month again does not ask the provider again for this long.
 FAILED_SECONDS = 120
+# Another process can hold the send lock for as long as one edit takes.
+SEND_LOCK_SECONDS = 60
 # An account shows its worst problem. The first two stop every calendar of the account.
 PROBLEM_ORDER = ("sign_in_needed", "offline", "no_certificates", "no_access", "provider_error", "incomplete")
 WHOLE_ACCOUNT = PROBLEM_ORDER[:2]
@@ -34,10 +40,6 @@ def today():
 def background_months(day):
     current = day.year * 12 + day.month - 1
     return [f"{month // 12:04}-{month % 12 + 1:02}" for month in range(current - MONTHS_BACK, current + MONTHS_AHEAD + 1)]
-
-
-class Replaced(RuntimeError):
-    """GOA now has another account under the ID of this one. The next pass stores that as a new account."""
 
 
 class Access:
@@ -103,7 +105,7 @@ class Sync:
         self.failed = {}
 
     def run(self):
-        """Read every active account once. The caller holds the read lock."""
+        """Send what is waiting, and then read every active account once. The caller holds the read lock."""
         with self.lock:
             self.failed.clear()
         with Store(self.folder) as store:
@@ -112,8 +114,51 @@ class Sync:
             except (Busy, GoaError) as exc:
                 # The accounts known before stay, and each reports its own problem.
                 print(f"accounts not refreshed: {type(exc).__name__}", file=sys.stderr)
-            accounts = [account for account in store.accounts() if account["state"] == "active"]
+        self._send_all()
+        accounts = self._active()
         _each(accounts, self._account, len(accounts))
+
+    def _active(self):
+        with Store(self.folder) as store:
+            return [account for account in store.accounts() if account["state"] == "active"]
+
+    def send(self):
+        """Send the waiting edits, and read the months again that they made outdated, like those of a series.
+
+        Return whether an account seen as offline answered.
+        """
+        back = self._send_all()
+        with Store(self.folder) as store:
+            due, _ = self.claim(store.stale(background_months(today())))
+        return self.load(due) or back if due else back
+
+    def _send_all(self):
+        with Store(self.folder) as store:
+            if not store.edit_counts()["waiting"]:
+                return False
+        return any([self._send_account(account) for account in self._active()])
+
+    def _send_account(self, account):
+        """Send the edits of one account, oldest first. Return whether it was offline before and answered."""
+        provider, problem, left = self._provider(account), None, set()
+        try:
+            while problem not in ACCOUNT_PROBLEMS and not self.stop.is_set():
+                # Held for one edit at a time, so that nobody waits for all of them.
+                with Store(self.folder) as store, SendLock(self.folder, SEND_LOCK_SECONDS) as lock:
+                    store.recover(lock)
+                    # An edit made while its event was being sent follows under the same ID.
+                    operation_id = next((each for each in store.sendable(account["id"]) if each not in left), None)
+                    if operation_id is None:
+                        break
+                    problem = Sender(store, lock, provider).send(operation_id)
+                    if problem:
+                        left.add(operation_id)
+        except (Busy, Replaced, Stopped) as exc:
+            print(f"sending for {account['id']} stopped: {type(exc).__name__}", file=sys.stderr)
+            return False
+        if problem in ACCOUNT_PROBLEMS:
+            self._record(account["id"], problem, provider)
+        return account["problem"] == "offline" and provider.transport.answered
 
     def claim(self, needed):
         """Choose what to read now for the window, from pairs of calendar and month.
@@ -156,6 +201,21 @@ class Sync:
             with self.lock:
                 self.reading.difference_update(due)
             self.ended()
+
+    def read_series(self, account, calendar_id, series_id):
+        """The series itself, or None when it was cancelled."""
+        provider = self._provider(account)
+        try:
+            series = provider.series(calendar_id, series_id)
+            if series and series["reminders"] is None:
+                try:
+                    series["reminders"] = provider.default_reminders(calendar_id)
+                except ProviderError as error:
+                    # Without the status, which would say that the series is gone.
+                    raise ProviderError(error.code) from None
+            return series
+        except (Replaced, Stopped):
+            raise ProviderError("offline") from None
 
     def _provider(self, account):
         with self.lock:
