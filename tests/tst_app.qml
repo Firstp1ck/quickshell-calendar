@@ -355,10 +355,15 @@ Item {
             compare(asked("sync").length, 0)
             news({})
             compare(asked("sync").length, 1)
-            // Another process was reading and may have missed the account.
+            // Before the reply, and right after a refusal, nothing asks again.
+            status({syncing: false, synced_at: "2026-03-10T10:19", waiting: 7})
+            compare(asked("sync").length, 1)
             started(false)
+            status({syncing: false, synced_at: "2026-03-10T10:19", waiting: 8})
             news({})
-            compare(asked("sync").length, 2)
+            compare(asked("sync").length, 1)
+            // Another process was reading and may have missed the account.
+            tryVerify(() => asked("sync").length === 2, 5000)
             started(true)
             status({syncing: true, synced_at: "2026-03-10T10:19"})
             news({})

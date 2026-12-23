@@ -231,9 +231,9 @@ class SyncingTest(HelperCase):
         self.start()
 
     def start(self):
+        self.command = [sys.executable, "-c", RUN, str(ROOT / "quickshell/calendar"), FAKE, json.dumps(self.addresses)]
         self.process = subprocess.Popen(
-            [sys.executable, "-c", RUN, str(ROOT / "quickshell/calendar"), FAKE, json.dumps(self.addresses)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.messages, self.seen, self.next_id = queue.Queue(), [], 0
         self.reader = threading.Thread(target=self.read_messages, daemon=True)
         self.reader.start()
@@ -375,6 +375,39 @@ class SyncingTest(HelperCase):
                     time.sleep(0.02)
                 self.assertEqual([each for each in children if self.running(each)], [])
 
+    def test_the_end_does_not_wait_for_a_window_that_stopped_reading(self):
+        # The process of setUp has a reader, so this one is started without.
+        self.end()
+        for how in ("end of the input", "signal"):
+            with self.subTest(how=how):
+                write_state(self.state, [account("account_1")], delay=20)
+                self.process = subprocess.Popen(self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                try:
+                    self.process.stdin.write(b'{"id": 1, "request": "accounts"}\n')
+                    self.process.stdin.write(b'{"id": 2, "request": "hello"}\n' * 2000)
+                    self.process.stdin.flush()
+                    self.process.stdout.read(1)
+                    deadline = time.monotonic() + 10
+                    while not (children := self.children()) and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertTrue(children)
+                    time.sleep(0.5)
+                    began = time.monotonic()
+                    if how == "signal":
+                        self.process.terminate()
+                    else:
+                        self.process.stdin.close()
+                    self.assertEqual(self.process.wait(10), 0)
+                    self.assertLess(time.monotonic() - began, 3)
+                    while any(map(self.running, children)) and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    self.assertEqual([each for each in children if self.running(each)], [])
+                    self.assertEqual(self.process.stderr.read(), b"")
+                finally:
+                    self.process.kill()
+                    for stream in (self.process.stdout, self.process.stderr):
+                        stream.close()
+
     def children(self):
         return [int(each) for path in Path(f"/proc/{self.process.pid}/task").glob("*/children") for each in path.read_text().split()]
 
@@ -425,9 +458,10 @@ class SyncingTest(HelperCase):
             store.record_sync(one, "offline")
             # The other accounts were never tried.
             self.assertTrue(offline())
-            for problem, expected in (("no_access", False), ("offline", True), ("sign_in_needed", True), ("provider_error", False), (None, False)):
-                store.record_sync(two, problem)
-                self.assertEqual(offline(), expected, problem)
+            for problem, answered, expected in (("no_access", True, False), ("offline", False, True), ("sign_in_needed", False, True),
+                                                ("sign_in_needed", True, False), ("provider_error", True, False), (None, True, False)):
+                store.record_sync(two, problem, answered)
+                self.assertEqual(offline(), expected, (problem, answered))
 
     def test_nothing_private_is_stored_or_logged(self):
         self.fake.fault(status=403, path="/calendars/club")

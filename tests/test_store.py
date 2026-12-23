@@ -63,7 +63,7 @@ def event(event_id="e1", starts="2026-03-10T09:00:00Z", ends="2026-03-10T10:00:0
 
 def wanted(**changes):
     return {"title": "Hike", "location": "", "notes": "", "all_day": False, "starts": "2026-03-12T09:00:00Z",
-            "ends": "2026-03-12T10:00:00Z", "zone": ZONE, "repeat": None, **changes}
+            "ends": "2026-03-12T10:00:00Z", "zone": ZONE, "repeat": None, "reminders": None, **changes}
 
 
 class StoreCase(unittest.TestCase):
@@ -121,7 +121,7 @@ class StoreCase(unittest.TestCase):
     def update(self, operation_id, event, changed, scope="event"):
         """Save like the editor: the opened event, and the same with stored values in `changed` typed in."""
         seen = event_reply(event, ZONE)
-        fields = {**seen, **{name: changed[name] for name in (*model.TEXTS, "repeat") if name in changed},
+        fields = {**seen, **{name: changed[name] for name in (*model.TEXTS, "repeat", "reminders") if name in changed},
                   **(model.local_times(changed, ZONE) if "starts" in changed else {})}
         return self.store.queue_update(operation_id, event["key"], seen, fields, ZONE, event if scope == "series" else None)
 
@@ -427,14 +427,32 @@ class ReadTest(StoreCase):
                 for month in order:
                     self.read(month, *([moved] if month == MARCH else []))
                     if month == APRIL:
-                        # Leaving April says nothing about March, so March has to be read again.
-                        self.assertIn((HOME, MARCH), self.store.unread([MARCH, APRIL]))
+                        # March has to be read again, unless it already showed the event at its new time.
+                        self.assertEqual((HOME, MARCH) in self.store.unread([MARCH, APRIL]), order[0] == APRIL)
                         self.assertNotIn((HOME, APRIL), self.store.unread([MARCH, APRIL]))
                 self.read(MARCH, moved)
                 self.assertNotIn((HOME, MARCH), self.store.unread([MARCH]))
                 self.restart()
                 self.assertEqual([each["starts"] for each in self.shown()], ["2026-03-10T09:00:00Z"])
                 self.assertEqual(self.months(self.key()), [MARCH])
+
+    def test_an_event_found_at_its_new_time_survives_a_read_of_its_old_month(self):
+        self.read(MARCH, event(**self.ACROSS))
+        self.read(APRIL, event(**self.ACROSS))
+        self.read(APRIL, event(version="2", starts="2026-04-10T09:00:00Z", ends="2026-04-10T10:00:00Z"))
+        self.read(MARCH)
+        self.assertEqual(self.titles("2026-04-01", "2026-05-01"), ["Lunch"])
+        self.assertEqual(self.months(self.key()), [APRIL])
+        self.assertNotIn((HOME, APRIL), self.store.unread([APRIL]))
+        self.read(APRIL)
+        self.assertEqual(self.titles(), [])
+
+    def test_an_event_without_length_on_the_edge_of_a_read_stays(self):
+        edge = event(starts="2026-03-31T00:00:00Z", ends="2026-03-31T00:00:00Z")
+        self.store.replace_months(HOME, [MARCH, APRIL], [edge], self.store.calendar_revision(HOME))
+        # The provider leaves out what ends exactly where the range of April begins.
+        self.read(APRIL)
+        self.assertEqual((self.titles(), self.months(self.key())), (["Lunch"], [MARCH]))
 
     def test_reading_one_calendar_leaves_the_others(self):
         team = model.key(ANNA_ID, "team")
@@ -554,6 +572,42 @@ class ReadTest(StoreCase):
         for wrong in ("", "3", "{}", '["5"]', "[1.5]", "[null]", "[[5]]"):
             with self.subTest(wrong=wrong), self.assertRaises(sqlite3.IntegrityError):
                 self.store.db.execute("UPDATE event SET reminders = ?", (wrong,))
+
+    def test_a_wanted_reminder_is_shown_before_it_was_sent(self):
+        self.read(MARCH, event(reminders=[10]))
+        for reminders in ([30], [], None):
+            with self.subTest(reminders=reminders):
+                self.update(operation(1), self.find(), {"reminders": reminders})
+                self.assertEqual((self.find()["reminders"], self.entry()["wanted"]), (reminders, {"reminders": reminders}))
+                self.store.db.execute("DELETE FROM operation")
+        self.update(operation(1), self.find(), {"reminders": [10]})
+        self.assertIsNone(self.entry())
+        self.store.queue_create(operation(2), HOME, wanted(reminders=[5]))
+        self.assertEqual(self.store.find(operation(2))["reminders"], [5])
+        self.store.queue_create(operation(3), HOME, wanted())
+        self.assertIsNone(self.store.find(operation(3))["reminders"])
+
+    def test_a_reminder_the_provider_cannot_store_is_refused(self):
+        office = {**ANNA, "goa_id": "account_2", "provider": "ms_graph"}
+        self.add_account(ANNA, office)
+        calendar = model.key(account_id(office), "home")
+        self.read(MARCH, event(reminders=[10]), calendar=calendar)
+        find = lambda: self.store.find(model.key(account_id(office), "home", "e1"))
+        for reminders in ([5, 10], None):
+            with self.subTest(reminders=reminders), self.assertRaises(model.Invalid) as caught:
+                self.update(operation(1), find(), {"reminders": reminders})
+            self.assertEqual(caught.exception.field, "reminders")
+        with self.assertRaises(model.Invalid):
+            self.store.queue_create(operation(2), calendar, wanted(reminders=[5, 10]))
+        self.store.queue_create(operation(2), calendar, wanted())
+        self.update(operation(3), self.store.find(operation(2)), {"reminders": [5]})
+        self.update(operation(4), self.store.find(operation(2)), {"reminders": None})
+        # Once the create may have arrived, only a change can follow.
+        self.send(operation(2))
+        with self.assertRaises(model.Invalid):
+            self.update(operation(5), {**self.store.find(operation(2)), "reminders": [5]}, {"reminders": None})
+        self.update(operation(1), find(), {"reminders": [5]})
+        self.assertEqual(self.entry()["wanted"], {"reminders": [5]})
 
     def test_coverage(self):
         team = model.key(ANNA_ID, "team")
@@ -1040,6 +1094,10 @@ class SeriesTest(StoreCase):
         self.settle("finish", operation(1), event("team", version="s2"))
         self.assertIn((HOME, MARCH), self.store.unread([MARCH]))
         self.assertIsNone(self.find("team"))
+
+    def test_a_series_reminder_is_drawn_on_every_date(self):
+        self.update(operation(1), self.series, {"reminders": [20]}, "series")
+        self.assertEqual([each["reminders"] for each in self.shown() if each["title"] == "Team"], [[20]] * 3)
 
     def test_series_delete_removes_every_date(self):
         self.delete(operation(1), self.series, "series")

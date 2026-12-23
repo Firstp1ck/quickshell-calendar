@@ -64,9 +64,10 @@ A failed request answers `{"reply", "ok": false, "code", "message"}`. `message` 
 | `end_date` | date | All-day: the last day, inclusive. Timed: the day of the end. |
 | `end_time` | time or null | Null exactly when `all_day` is true. `"00:00"` means the event ends when `end_date` begins, so it is not drawn on that day. |
 | `repeat` | object or null | `{"every": "day" / "week" / "month" / "year", "until": date or null}`. `until` is the last day, inclusive. Only for a new repeating event that was not sent yet, which is shown on its first date only. |
+| `reminders` | list or null | Minutes before the start, sorted; an empty list means none. A negative number means that many minutes after the start of the first day or the event. Null means the calendar's default and appears only on an event whose open edit wants that. |
 | `series` | true or false | The event is one date of a series, or a new repeating event |
 | `notes_formatted` | true or false | The provider's notes may contain formatting, which saving changed notes removes. Google's notes show it. Microsoft sends text without saying, so it is true for all its notes. |
-| `guests` | number | Number of invited people. If it is above 0 on an editable event, they are notified of a save or delete. |
+| `guests` | number | Number of invited people. If it is above 0 on an editable event, they are notified of a save or delete. For a Google event, saving nothing but other `reminders` does not notify them. |
 | `organizer` | text or null | Name of the organizer when that is someone else |
 | `link` | true or false | Whether `open_link` can open the event in the browser |
 | `view_only` | object or null | `{"code", "message"}` when the event cannot be changed or deleted |
@@ -88,9 +89,9 @@ An event with an edit already shows the wanted values. A whole-series edit appea
 | `scope` | text | `event` or `series` |
 | `state` | text | `waiting`, `sending`, `held`, `failed` or `conflict` |
 | `code`, `message` | text or null | Why the edit is `failed`, or why it is still `waiting`. `series_busy` can come with any state except `sending`. Both null or both set. |
-| `changed` | list | For an update: which of `title`, `location`, `notes`, `times` the user changed. Otherwise empty. |
+| `changed` | list | For an update: which of `title`, `location`, `notes`, `reminders`, `times` the user changed. Otherwise empty. |
 | `choices` | list | Only for `conflict`: which `choice` values `resolve_conflict` accepts. Every edit can also be discarded. |
-| `theirs` | object or null | Only for `conflict`: the version found at the provider, with `version`, `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`. Null in a conflict means the event was deleted elsewhere. |
+| `theirs` | object or null | Only for `conflict`: the version found at the provider, with `version`, `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`, `reminders`. Null in a conflict means the event was deleted elsewhere. |
 | `calendar_name`, `account_label` | text | Names to show even after the calendar or account was removed |
 
 - `waiting` is sent on its own when the account is active and online.
@@ -173,8 +174,14 @@ Field: `key`. Opens the event in the browser. The reply has no more fields.
 | `key` | text or null | Null for a new event |
 | `scope` | text | `event`, or `series` after `load_series` |
 | `calendar` | text or null | For a new event: its calendar. Otherwise null. |
-| `fields` | object | The editor's content: `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`, `repeat`, all in the form used by the event object |
+| `fields` | object | The editor's content: `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`, `repeat`, `reminders`, all in the form used by the event object |
 | `seen` | object or null | The complete event object the editor was opened with, unchanged. For `scope` `series` it is the `series` object from `load_series`. Null for a new event. `seen` is only sent, never part of a reply. The helper compares `fields` with it, so an edit never undoes a change that arrived while the editor was open. |
+
+Changed `reminders` are refused with `invalid` and the field `reminders` when the provider of the calendar cannot store them. Values the user left alone are never checked.
+
+- Each value is a whole number from 0 to 40320, which is four weeks.
+- `google` takes up to five values, and null.
+- `ms_graph` takes one value at most, and null only for a new event. An existing event cannot go back to the calendar's default.
 
 Reply: `key`. The edit is stored when the reply arrives; sending follows. With `scope` `series`, `start_date`, `end_date`, `all_day` and `repeat` must stay as they were.
 
@@ -217,7 +224,7 @@ Sent after `hello` and whenever a value changes.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `syncing` | true or false | Reading or sending right now |
-| `offline` | true or false | The last attempt found no connection for any account that was tried, apart from those that need a new sign-in. A refusal by a provider proves a connection. |
+| `offline` | true or false | The last attempt found no connection for any account. Any answer of a provider, also a refusal, proves a connection. An account whose sign-in GNOME Online Accounts reports as expired says nothing about it. |
 | `synced_at` | local moment or null | End of the last complete sync. With several accounts the oldest one, without those that need a new sign-in. |
 | `waiting` | number | Edits in the states `waiting` and `sending` |
 | `held`, `failed`, `conflicts` | number | Edits in these states |

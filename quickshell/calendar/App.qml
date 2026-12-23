@@ -45,7 +45,7 @@ Rectangle {
     property var calendars: []
     property var status: null
     property double syncAsked: 0
-    property var syncedAccounts: [] // the accounts known when a sync started, whether it worked or not
+    property var syncedAccounts: [] // the accounts known at the last sync, whether it worked or not
 
     readonly property string firstDay: !cursor ? "" : view === "month" ? Days.monthGrid(cursor, settings.first_weekday)[0].date
         : view === "week" ? Days.weekStart(cursor, settings.first_weekday) : cursor
@@ -241,8 +241,15 @@ Rectangle {
     function sync() {
         report("")
         syncAsked = clock().getTime()
-        const known = (accounts ?? []).map(each => each.account)
-        send("sync", {}, reply => { if (reply.started) syncedAccounts = known })
+        const before = syncedAccounts
+        syncedAccounts = (accounts ?? []).map(each => each.account)
+        syncRetry.stop()
+        send("sync", {}, reply => {
+            if (reply.started) return
+            // Another process is reading and may have missed an added account.
+            syncRetry.before = before
+            syncRetry.restart()
+        })
     }
     // Reads an account once that was just added, and with `aged` also when the last sync is some time ago.
     function syncIfNeeded(aged) {
@@ -342,6 +349,15 @@ Rectangle {
         id: accountsRetry
         interval: 3000
         onTriggered: if (app.ready) app.askAccounts()
+    }
+    Timer {
+        id: syncRetry
+        property var before: []
+        interval: 3000
+        onTriggered: {
+            app.syncedAccounts = before
+            app.syncIfNeeded(false)
+        }
     }
     // Quick answers must not make the status line flash.
     Timer {

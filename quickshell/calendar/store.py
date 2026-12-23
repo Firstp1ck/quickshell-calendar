@@ -39,6 +39,8 @@ MIGRATIONS = ((
         calendar_on INTEGER NOT NULL CHECK (calendar_on IN (0, 1)),
         enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
         attention INTEGER NOT NULL CHECK (attention IN (0, 1)),
+        -- Whether the provider answered in the last sync, whatever it said. Null when that was not found out.
+        online INTEGER CHECK (online IN (0, 1)),
         synced_at TEXT,
         problem TEXT,
         revision INTEGER NOT NULL,
@@ -324,7 +326,7 @@ class Store:
 
     def accounts(self):
         """Known accounts. A removed one is listed only while it has open edits. `goa_id` is for Goa.token()."""
-        return self._all("""SELECT id, goa_id, provider, label, color, attention, state, synced_at, problem FROM account
+        return self._all("""SELECT id, goa_id, provider, label, color, attention, state, synced_at, problem, online FROM account
             WHERE present OR EXISTS (SELECT 1 FROM outbox WHERE account_id = account.id)
             ORDER BY present DESC, label, id""")
 
@@ -431,11 +433,15 @@ class Store:
                 raise Refused("not_found", "This account no longer exists.")
             self._account_changed(account_id)
 
-    def record_sync(self, account_id, problem=None):
-        """Store the end of a sync pass: its time when it succeeded, otherwise a problem code."""
+    def record_sync(self, account_id, problem=None, answered=False):
+        """Store the end of a sync pass: its time when it succeeded, otherwise a problem code.
+
+        `answered` tells that the provider gave any answer, also a refusal.
+        """
+        online = True if answered or problem is None else False if problem == "offline" else None
         with self._write():
-            self.db.execute("""UPDATE account SET problem = ?1, synced_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE synced_at END,
-                attention = attention OR ?1 IS 'sign_in_needed' WHERE id = ?3""", (problem, model.now(), account_id))
+            self.db.execute("""UPDATE account SET problem = ?1, online = ?4, synced_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE synced_at END,
+                attention = attention OR ?1 IS 'sign_in_needed' WHERE id = ?3""", (problem, model.now(), account_id, online))
 
     def calendars(self):
         return self._all("""SELECT calendar.id, account_id, provider_calendar_id, name, color, writable, main, visible, state
@@ -490,8 +496,10 @@ class Store:
             if self.calendar_revision(calendar_id) != revision:
                 raise Outdated("The calendar changed since this read began.")
             place = self._one("SELECT account_id, provider_calendar_id FROM calendar WHERE id = ?", calendar_id)
-            gone = self._keys_in(calendar_id, months)
-            stale = set()
+            members = {row["event_key"] for row in self._all("""SELECT event_key, month FROM event_month
+                JOIN event ON event.key = event_key WHERE calendar_id = ?""", calendar_id) if row["month"] in months}
+            overlapping = self._overlapping(calendar_id, months)
+            stale, found = set(), set()
             for event in events:
                 inside = [month for month in model.months_of(event) if month in months]
                 if not inside:
@@ -502,25 +510,31 @@ class Store:
                 if stored and (stored["starts"], stored["ends"]) != (event["starts"], event["ends"]):
                     stale |= others | set(model.months_of(event))
                 self._put(calendar_id, key, event, others.union(inside))
-                gone.discard(key)
-            for key in gone:
-                # It was deleted or moved, so what the other months show of it is wrong too.
-                stale |= self._months(key) - set(months)
-                self.db.execute("DELETE FROM event WHERE key = ?", (key,))
+                found.add(key)
+            for key in (members | overlapping) - found:
+                others = self._months(key) - set(months)
+                if key in overlapping:
+                    # It was deleted or moved, so what the other months show of it is wrong too.
+                    stale |= others
+                if key in overlapping or not others:
+                    self.db.execute("DELETE FROM event WHERE key = ?", (key,))
+                else:
+                    # A later read found it at another time, or it lies on the edge of these months.
+                    self._set_months(key, others)
             self.db.executemany("UPDATE coverage SET stale = 1 WHERE calendar_id = ? AND month = ?",
                                 [(calendar_id, month) for month in stale])
             self.db.executemany("INSERT OR REPLACE INTO coverage (calendar_id, month, read_at) VALUES (?, ?, ?)",
                                 [(calendar_id, month, read_at or model.now()) for month in months])
             self.db.execute("UPDATE calendar SET revision = ? WHERE id = ?", (self._next_revision(), calendar_id))
 
-    def _keys_in(self, calendar_id, months):
-        """The stored events that a read of `months` has to return again."""
-        found = {row["event_key"] for row in self._all("""SELECT event_key, month FROM event_month
-            JOIN event ON event.key = event_key WHERE calendar_id = ?""", calendar_id) if row["month"] in months}
+    def _overlapping(self, calendar_id, months):
+        """The stored events that a read of `months` has to return again.
+
+        One that just touches the limit is left out, because the provider may not return it.
+        """
+        found = set()
         for month in months:
             first, end = model.month_range(month)
-            # An event that was only read with another month counts too. One that just touches the limit
-            # is left out, because the provider may not return it.
             found |= {row["key"] for row in self._all("""SELECT key FROM event WHERE calendar_id = ?
                 AND CASE WHEN all_day THEN starts || 'T00:00:00Z' ELSE starts END < ?
                 AND CASE WHEN all_day THEN ends || 'T00:00:00Z' ELSE ends END > ?""", calendar_id, end, first)}
@@ -640,7 +654,7 @@ class Store:
     @staticmethod
     def _over_series(entry, event):
         base, wanted = entry["base"], entry["wanted"] or {}
-        event = {**event, **{name: wanted[name] for name in model.TEXTS if name in wanted}, "entry": entry}
+        event = {**event, **{name: wanted[name] for name in (*model.TEXTS, "reminders") if name in wanted}, "entry": entry}
         if "starts" in wanted and not event["all_day"] and model.is_zone(wanted["zone"]):
             wall = [model.datetime.fromisoformat(model.local_minute(moment, wanted["zone"]))
                     for moment in (base["starts"], wanted["starts"], base["ends"], wanted["ends"])]
@@ -722,6 +736,7 @@ class Store:
             if known := self._accepted(operation_id):
                 return known
             place = self._writable(calendar_id)
+            _check_reminders(place["provider"], wanted, new=True)
             self._accept(operation_id, operation_id)
             self._insert(operation_id, operation_id, place, operation="create", create_id=operation_id, wanted=wanted)
             return operation_id
@@ -745,6 +760,8 @@ class Store:
             changed = (model.series_changes if whole else model.changes)(base, seen, fields, zone)
             if "repeat" in changed and not (entry and entry["operation"] == "create" and entry["sent"] is None):
                 raise Refused("repeat_fixed", "The repeat rule of an existing event cannot be changed.")
+            if entry:
+                _check_reminders(entry["provider"], changed, new=entry["operation"] == "create" and entry["sent"] is None)
             self._accept(operation_id, key)
             if entry:
                 self._merge(entry, changed)
@@ -755,8 +772,8 @@ class Store:
     def _merge(self, entry, changed):
         wanted = {**entry["wanted"], **changed}
         if entry["operation"] == "update" and entry["sent"] is None:
-            row = self._one("SELECT * FROM event WHERE key = ?", entry["target"]) or entry["base"]
-            wanted = _without_unchanged(wanted, entry["base"], row)
+            row = self._one(self._EVENTS + " WHERE key = ?", entry["target"])
+            wanted = _without_unchanged(wanted, entry["base"], self._event(row) if row else entry["base"])
             if not wanted:
                 self._remove(entry)
                 self._outdate_reads(entry)
@@ -832,6 +849,7 @@ class Store:
             raise Refused("view_only", model.VIEW_ONLY[event["view_only"]])
         if wanted and "notes" in wanted and event["notes_view_only"]:
             raise Refused("view_only", model.VIEW_ONLY[event["notes_view_only"]])
+        _check_reminders(place["provider"], wanted or {})
         base = {name: event[name] for name in model.EVENT_FIELDS}
         series = self._series_of((place["account_id"], place["provider_calendar_id"]), base, scope)
         if self._collides({"operation_id": operation_id, "scope": scope}, key, series):
@@ -887,7 +905,7 @@ class Store:
             if choice == "keep_theirs" or wanted == {}:
                 self._remove(entry)
             elif choice == "create_again":
-                fields = {name: entry["base"][name] for name in (*model.TEXTS, *model.TIMES)}
+                fields = {name: entry["base"][name] for name in (*model.TEXTS, *model.TIMES, "reminders")}
                 self._accept(new_operation_id, new_operation_id)
                 self._update(entry, operation_id=new_operation_id, target=new_operation_id, series=None,
                              operation="create", create_id=new_operation_id, provider_event_id=None,
@@ -1096,6 +1114,16 @@ class ReadOnlyStore(Store):
         except BaseException:
             self.db.close()
             raise
+
+
+def _check_reminders(provider, wanted, new=False):
+    """Microsoft knows one reminder, and the calendar's default only while an event is created."""
+    if provider != "ms_graph" or "reminders" not in wanted:
+        return
+    if wanted["reminders"] is None and not new:
+        raise model.Invalid("reminders", "Choose a time or None. This event cannot go back to the calendar default.")
+    if len(wanted["reminders"] or []) > 1:
+        raise model.Invalid("reminders", "Microsoft events can have only one reminder.")
 
 
 def _without_unchanged(wanted, base, current):

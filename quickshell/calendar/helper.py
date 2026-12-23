@@ -61,7 +61,7 @@ def event_reply(event, zone):
 
 
 def _fields(event, zone):
-    return {**{name: event[name] for name in model.TEXTS}, **model.local_times(event, zone)}
+    return {**{name: event[name] for name in model.TEXTS}, **model.local_times(event, zone), "reminders": event["reminders"]}
 
 
 def _reason(code):
@@ -71,7 +71,7 @@ def _reason(code):
 def _edit_reply(entry, zone):
     wanted, theirs = entry["wanted"] or {}, entry["theirs"]
     deleting = entry["operation"] == "delete" or entry["then_delete"]
-    changed = [name for name in (*model.TEXTS, "repeat") if name in wanted] + ["times"] * ("starts" in wanted)
+    changed = [name for name in (*model.TEXTS, "repeat", "reminders") if name in wanted] + ["times"] * ("starts" in wanted)
     return {
         "operation_id": entry["operation_id"], "operation": "delete" if deleting else entry["operation"],
         "scope": entry["scope"], "state": "held" if entry["state"] == "waiting" and entry["needs_send"] else entry["state"], "code": entry["code"], "message": entry["message"],
@@ -337,21 +337,19 @@ class Helper:
 
     def status(self, store):
         active = [row for row in store.accounts() if row["state"] == "active"]
-        # A missing sign-in says nothing about the connection.
-        tried = {row["problem"] for row in active if row["problem"] or row["synced_at"]} - {"sign_in_needed"}
         synced = [row["synced_at"] for row in active if row["synced_at"] and not row["attention"]]
         with self.state_lock:
             syncing = bool(self.threads)
         return {"event": "status", "syncing": syncing,
-                # One account that answered, with a refusal too, proves that there is a connection.
-                "offline": tried == {"offline"},
+                # One answer proves that there is a connection. Null says nothing about it.
+                "offline": {row["online"] for row in active} - {None} == {0},
                 "synced_at": model.local_minute(min(synced), model.local_zone()) if synced else None,
                 **store.edit_counts(), "sign_in": [row["id"] for row in active if row["attention"]]}
 
     def close(self, workers=()):
         """End the background work and the `workers`. What is still waiting for an answer is left behind."""
-        with self.output_lock:
-            self.stop.set()
+        # Without the output lock, which a thread holds for as long as the window does not read.
+        self.stop.set()
         self.wake.set()
         deadline = time.monotonic() + CLOSE_SECONDS
         try:
@@ -366,7 +364,7 @@ class Helper:
 
 
 def serve(helper, stream):
-    """Answer requests until the stream ends or the process is told to end."""
+    """Answer requests until the stream ends or the process is told to end, and then end the process."""
     signal.signal(signal.SIGTERM, lambda *_: sys.exit())
     lines = SimpleQueue()
 
@@ -384,10 +382,14 @@ def serve(helper, stream):
                     pass
                 line = b""
             lines.put(line)
-    finally:
-        for _ in workers:
-            lines.put(None)
-        helper.close(workers)
+    except SystemExit:
+        pass
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    for _ in workers:
+        lines.put(None)
+    helper.close(workers)
+    # A normal end would wait for the output buffer, which a blocked thread may hold. Every reply was flushed.
+    os._exit(0)
 
 
 def main():

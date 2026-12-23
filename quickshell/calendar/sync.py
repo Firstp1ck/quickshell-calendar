@@ -143,11 +143,12 @@ class Sync:
                 jobs[calendar["account_id"]].append((calendar, span))
 
             def work(account):
-                results = self._calendars(self._provider(account), jobs[account["id"]])
+                provider = self._provider(account)
+                results = self._calendars(provider, jobs[account["id"]])
                 problem = next((each for each in WHOLE_ACCOUNT if each in results), None)
                 if problem:
-                    self._record(account["id"], problem)
-                elif account["problem"] == "offline" and {None, "no_access"} & set(results):
+                    self._record(account["id"], problem, provider)
+                elif account["problem"] == "offline" and provider.transport.answered:
                     answered.append(account["id"])
             _each([accounts[account_id] for account_id in jobs], work, len(jobs))
             return bool(answered)
@@ -173,11 +174,11 @@ class Sync:
             results = self._calendars(provider, [(calendar, background_months(today())) for calendar in calendars])
             problem = next((each for each in (DROPPED, REPLACED, *PROBLEM_ORDER) if each in results), None)
         if problem not in (DROPPED, REPLACED):
-            self._record(account["id"], problem)
+            self._record(account["id"], problem, provider)
 
-    def _record(self, account_id, problem):
+    def _record(self, account_id, problem, provider):
         with Store(self.folder) as store:
-            store.record_sync(account_id, problem)
+            store.record_sync(account_id, problem, provider.transport.answered)
 
     def _calendars(self, provider, jobs):
         """Read the months of several calendars of one account. Return a problem or None for each."""

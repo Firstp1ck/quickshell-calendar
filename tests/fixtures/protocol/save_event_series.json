@@ -16,6 +16,7 @@
       "start_time": "09:30",
       "end_date": "2026-01-05",
       "end_time": "10:15",
+      "reminders": [],
       "repeat": null
     },
     "seen": {
@@ -32,6 +33,7 @@
       "start_time": "09:00",
       "end_date": "2026-01-05",
       "end_time": "09:45",
+      "reminders": [],
       "repeat": null,
       "series": true,
       "notes_formatted": false,

@@ -54,6 +54,8 @@ class Transport:
         self.access = access
         self.slots = slots or threading.BoundedSemaphore(AT_ONCE)
         self.stop = stop or threading.Event()
+        # Whether the provider gave any answer, also a refusal.
+        self.answered = False
 
     def get(self, target, query=None, headers=None):
         """Read a path below the API address, or a paging link, which must stay there too."""
@@ -66,6 +68,7 @@ class Transport:
         while True:
             token = self.access.token()
             status, reply_headers, body = self._send(url, token, headers or {})
+            self.answered = True
             if status == 200:
                 return _json(body)
             if status == 401 and renewed:
@@ -97,7 +100,7 @@ class Transport:
         with self.slots:
             if self.stop.is_set():
                 raise Stopped
-            answer, line = Future(), _Line(time.monotonic() + TIMEOUT_SECONDS)
+            answer, line = Future(), _Line()
 
             def run():
                 try:
@@ -125,36 +128,59 @@ class Transport:
         except (HTTPException, OSError, ValueError):
             # A ValueError may quote the token or the address.
             raise ProviderError("provider_error") from None
+        finally:
+            line.close()
 
 
 class _Line:
-    """The connection of one request."""
+    """The connection of one request, which can be cut from another thread at any time."""
 
-    def __init__(self, deadline):
-        self.deadline = deadline
+    def __init__(self):
+        self.lock = threading.Lock()
         self.socket = None
+        self.complete = self.given_up = False
 
-    def connected(self, connection):
-        if time.monotonic() >= self.deadline:
-            # The request was given up already, so it must not reach the provider any more.
-            raise TimeoutError
-        self.socket = connection
+    def opened(self, connection):
+        """Note a new connection, before any proxy tunnel and encryption."""
+        with self.lock:
+            if self.given_up:
+                connection.close()
+                raise TimeoutError
+            # Encryption takes the socket itself away.
+            self.socket = connection.dup()
+        return connection
+
+    def completed(self):
+        with self.lock:
+            if self.given_up:
+                # The request, and the token in it, must not reach the provider any more.
+                raise TimeoutError
+            self.complete = True
 
     def cut(self):
-        """End what is still being sent or read. Return whether there was a connection."""
-        if self.socket is None:
-            return False
-        with suppress(OSError):
-            self.socket.shutdown(SHUT_RDWR)
-        return True
+        """End whatever is under way. Return whether the request could be sent."""
+        with self.lock:
+            self.given_up = True
+            if self.socket:
+                with suppress(OSError):
+                    self.socket.shutdown(SHUT_RDWR)
+            return self.complete
+
+    def close(self):
+        with self.lock:
+            if self.socket:
+                self.socket.close()
+                self.socket = None
 
 
 class _WithLine:
     def do_open(self, connection_class, request, **options):
         class Connection(connection_class):
             def connect(self):
+                create = self._create_connection
+                self._create_connection = lambda *arguments: request.line.opened(create(*arguments))
                 super().connect()
-                request.line.connected(self.sock)
+                request.line.completed()
         return super().do_open(Connection, request, **options)
 
 
@@ -209,8 +235,10 @@ def read_pages(read, items, following):
             raise ProviderError("provider_error", 200)
         found += page[items]
         position = page.get(following)
-        if not position:
+        if position is None:
             return found
+        if not isinstance(position, str) or not position:
+            raise ProviderError("provider_error", 200)
     raise ProviderError("incomplete")
 
 
