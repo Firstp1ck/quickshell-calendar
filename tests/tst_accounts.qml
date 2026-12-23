@@ -164,6 +164,11 @@ Item {
                 wait(10)
                 verify(button.activeFocus)
             }
+            // An open list of calendars must not start again either.
+            const before = app.accounts
+            app.askAccounts()
+            answer("accounts", {accounts: JSON.parse(JSON.stringify(before))})
+            verify(app.accounts === before)
         }
 
         function test_states_data() {
@@ -264,6 +269,7 @@ Item {
             compare([app.page, shown("send-" + failedEdit)], ["accounts", true])
             // The list moves while the question is open.
             press("discard-" + leftEdit)
+            verify(shown("send-" + failedEdit))
             app.askAccounts()
             answer("accounts", {accounts: [Object.assign({}, known[0], {edits: []})].concat(known.slice(1))})
             wait(20)
@@ -287,7 +293,7 @@ Item {
             compare([asked("save_settings")[1].settings.background_sync, asked("save_settings")[1].settings.first_weekday, asked("save_settings")[1].revision], [false, "sunday", "r1"])
             answer("save_settings", {settings: asked("save_settings")[1].settings, revision: "r2"})
             const last = asked("save_settings")[2]
-            for (const name in fixtures.save_settings.request.settings) compare(last.settings[name], fixtures.save_settings.request.settings[name], name)
+            for (const name of ["default_calendar", "first_weekday", "background_sync"]) compare(last.settings[name], fixtures.save_settings.request.settings[name], name)
             answer("save_settings")
             compare(part("default-calendar").displayText, "Home  /  anna@example.com")
             compare(asked("save_settings").length, 3)
@@ -305,10 +311,22 @@ Item {
             // The file was changed by hand: its current values are read.
             answer("save_settings", {}, "error_settings_changed")
             verify(problem.visible)
-            answer("settings", {settings: {default_calendar: null, first_weekday: "sunday", background_sync: true}, revision: "hand"})
+            answer("settings", {settings: {default_calendar: null, first_weekday: "sunday", background_sync: true, reminders: true}, installed: true, revision: "hand"})
             compare(part("first-weekday").value, "sunday")
             press("background-sync")
             compare([asked("save_settings").pop().revision, asked("save_settings").pop().settings.first_weekday], ["hand", "sunday"])
+        }
+        function test_saved_setting_with_a_timer_that_did_not_follow() {
+            settings()
+            verify(shown("notInstalled"))
+            press("background-sync")
+            const saved = asked("save_settings")[0].settings
+            answer("save_settings", {settings: saved, installed: true, problem: {code: "timer_failed", message: "The timer did not follow."}})
+            verify(!part("background-sync").checked && !shown("notInstalled"))
+            compare(part("problem-background_sync").text, "The timer did not follow.")
+            press("reminders")
+            const next = asked("save_settings")[1].settings
+            compare([next.reminders, next.background_sync], [false, false])
         }
         function test_many_accounts_scroll() {
             settings(many(12))
@@ -316,6 +334,11 @@ Item {
             verify(body.contentHeight > body.height)
             press("background-sync")
             verify(body.contentY > 0)
+            app.show("month")
+            wait(20)
+            app.openAccounts()
+            wait(20)
+            compare([body.activeFocus, body.contentY], [true, 0])
         }
     }
 }

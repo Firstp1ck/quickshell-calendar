@@ -114,10 +114,11 @@ No fields. Reply:
 - `settings`: `default_calendar` (text or null), `first_weekday` (`"monday"` or `"sunday"`), `background_sync` and `reminders` (true or false).
 - `revision`: opaque text for `save_settings`.
 - `problem`: null, or `{"code": "settings_broken", "message"}` when the file cannot be used. `settings` then holds the defaults, and saving replaces the file.
+- `installed`: whether the calendar is installed for this user. Without that, `background_sync` and `reminders` are stored but nothing runs while the window is closed.
 
 ### `save_settings` (wave 1)
 
-Fields: `settings`, complete as above, and `revision` from the last reply. Reply: the same fields as `settings`, with the new `revision`. Fails with `settings_changed` when the file changed.
+Fields: `settings`, complete as above, and `revision` from the last reply. Reply: the same fields as `settings`, with the new `revision`. Fails with `settings_changed` when the file changed. A changed `background_sync` also switches the timer of the installed calendar. When that fails, the setting is saved all the same and `problem` has the code `timer_failed`.
 
 ### `accounts` (wave 1)
 

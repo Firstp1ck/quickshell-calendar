@@ -15,6 +15,7 @@ FocusScope {
     property var settings: ({})
     property string defaultCalendar
     property var settingProblems: ({})
+    property bool installed: true
     property string goaProblem
     property string addProblem
     property bool syncing: false
@@ -33,9 +34,11 @@ FocusScope {
         account.edits.filter(event => Words.stays(event.edit, account)).map(event => ({event: event, account: account}))))
     readonly property var writable: calendars.filter(each => each.writable
         && accounts.some(account => account.account === each.account && account.state === "active"))
-    onVisibleChanged: {
-        asking = ""
-        if (visible) body.contentY = 0
+    onVisibleChanged: asking = ""
+    // Not where the focus was when the page was last open.
+    function focusTop() {
+        body.forceActiveFocus()
+        body.contentY = 0
     }
 
     function scrollTo(y) {
@@ -49,6 +52,12 @@ FocusScope {
         if (!activeFocus || !focused || focused === body) return
         for (let each = focused; each !== page; each = each.parent) if (!each) return
         reveal(focused)
+    }
+    // A new problem appears below the button that was pressed, which can be the last line in sight.
+    property Item fresh: null
+    function showFresh() {
+        if (fresh?.visible) reveal(fresh)
+        fresh = null
     }
     function reveal(item) {
         const top = item.mapToItem(page, 0, 0).y
@@ -65,8 +74,7 @@ FocusScope {
     component Problem: LabelText {
         id: problem
         visible: !!text
-        // It appears below the button that was pressed, which can be the last line in sight.
-        onHeightChanged: if (visible && height && view.visible) Qt.callLater(view.reveal, problem)
+        onVisibleChanged: if (visible) view.fresh = problem
         Layout.fillWidth: true
         wrapMode: Text.Wrap
         font.pixelSize: view.theme.small
@@ -106,6 +114,7 @@ FocusScope {
         // The scroll bar takes the margin of the window.
         anchors.rightMargin: -view.theme.inset
         contentHeight: page.y + page.implicitHeight
+        onContentHeightChanged: if (view.fresh) Qt.callLater(view.showFresh)
         boundsBehavior: Flickable.StopAtBounds
         clip: true
         focus: true
@@ -405,6 +414,25 @@ FocusScope {
                         checked: view.settings.background_sync ?? false
                         onClicked: view.settingChanged("background_sync", !checked)
                     }
+                }
+                Setting {
+                    name: "reminders"
+                    Option {
+                        objectName: "reminders"
+                        Layout.fillWidth: true
+                        text: "Show reminders"
+                        checked: view.settings.reminders ?? false
+                        onClicked: view.settingChanged("reminders", !checked)
+                    }
+                }
+                LabelText {
+                    objectName: "notInstalled"
+                    visible: !view.installed
+                    Layout.fillWidth: true
+                    text: "Background sync and reminders need the installed calendar. Start it once with the option --install."
+                    wrapMode: Text.Wrap
+                    font.pixelSize: view.theme.small
+                    color: view.theme.muted
                 }
             }
         }

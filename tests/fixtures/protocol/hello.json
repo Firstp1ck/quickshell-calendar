@@ -8,6 +8,7 @@
     "zone": "Europe/Zurich",
     "settings": {"default_calendar": null, "first_weekday": "monday", "background_sync": true, "reminders": true},
     "revision": "e3b0c44298fc1c14",
-    "problem": null
+    "problem": null,
+    "installed": false
   }
 }

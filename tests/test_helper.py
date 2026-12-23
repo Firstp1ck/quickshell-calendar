@@ -157,6 +157,37 @@ class RequestTest(HelperCase):
         self.assertEqual(self.ask("save_settings", settings=wanted, revision=first["revision"])["code"], "settings_changed")
         self.assertEqual(self.ask("hello")["settings"], wanted)
 
+    def save(self, **changes):
+        now = self.ask("settings")
+        return self.ask("save_settings", settings={**now["settings"], **changes}, revision=now["revision"])
+
+    def test_background_sync_switches_the_installed_timer(self):
+        programs, log = self.root / "programs", self.root / "log"
+        programs.mkdir()
+        fake = programs / "systemctl"
+        fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\n')
+        fake.chmod(0o755)
+        with patch.dict(os.environ, PATH=str(programs)):
+            reply = self.save(background_sync=False)
+            self.assertEqual((reply["installed"], reply["problem"], log.exists()), (False, None, False))
+            timer = self.root / "config/systemd/user/quickshell-calendar-sync.timer"
+            timer.parent.mkdir(parents=True)
+            timer.touch()
+            self.assertTrue(self.save(first_weekday="sunday")["installed"])
+            self.assertFalse(log.exists())
+            self.save(background_sync=True)
+            self.save(background_sync=False)
+            name = timer.name
+            self.assertEqual(log.read_text().splitlines(),
+                             [f"--user enable {name}", f"--user restart {name}", f"--user disable --now {name}"])
+            fake.write_text("#!/bin/sh\necho No bus >&2\nexit 1\n")
+            reply = self.save(background_sync=True)
+            self.assertEqual((reply["ok"], reply["problem"]["code"]), (True, "timer_failed"))
+            self.assertIn("No bus", reply["problem"]["message"])
+            fake.unlink()
+            self.assertEqual(self.save(background_sync=False)["problem"]["code"], "timer_failed")
+        self.assertFalse(self.ask("settings")["settings"]["background_sync"])
+
     def test_broken_requests_get_one_clean_reply(self):
         lines = [b"", b"{", b"[]", b"3", b"\xff\xfe", b"[" * 100_000, b'{"id": true, "request": "hello"}',
                  b'{"id": 1}', b'{"id": 1, "request": ["hello"]}', b'{"id": 1, "request": "dance"}',

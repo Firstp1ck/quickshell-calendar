@@ -12,6 +12,7 @@
     "ok": true,
     "settings": {"default_calendar": "525e399e8929790800261b08", "first_weekday": "sunday", "background_sync": false, "reminders": true},
     "revision": "27352eb9eaf45bd7",
-    "problem": null
+    "problem": null,
+    "installed": false
   }
 }

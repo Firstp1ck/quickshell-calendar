@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import config
+import deployment
 from goa import Goa, GoaError
 from hostenv import host_environment
 from locks import Busy, ReadLock, SendLock, WindowLock
@@ -176,13 +177,21 @@ class Helper:
 
     def settings(self, _request):
         settings, revision, problem = config.load()
-        return {"settings": settings.as_dict(), "revision": revision, "problem": problem}
+        return {"settings": settings.as_dict(), "revision": revision, "problem": problem,
+                "installed": deployment.unit_path(deployment.TIMER).exists()}
 
     def save_settings(self, request):
         settings = config.from_dict(self._value(request, "settings", dict))
+        before = config.load()[0]
         revision = config.save(settings, self._value(request, "revision", str))
         self.changed("settings", "calendars")
-        return {"settings": settings.as_dict(), "revision": revision, "problem": None}
+        installed, problem = deployment.unit_path(deployment.TIMER).exists(), None
+        if installed and settings.background_sync != before.background_sync:
+            try:
+                deployment.switch_timer(settings.background_sync)
+            except deployment.DeploymentError as exc:
+                problem = {"code": "timer_failed", "message": f"The setting was saved, but the sync timer did not follow. {exc}"}
+        return {"settings": settings.as_dict(), "revision": revision, "problem": problem, "installed": installed}
 
     def accounts(self, _request):
         """List accounts. An unreachable GOA is reported and changes nothing."""

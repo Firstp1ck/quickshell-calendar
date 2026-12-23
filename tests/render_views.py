@@ -78,7 +78,8 @@ SCENES = {
     "accounts-many": "many(); app.openAccounts()",
     "accounts-many-end": "many(); app.openAccounts(); findChild(app, 'accountsPage').scroll(100)",
     "accounts-problem": "synced(); accounts(two()); app.openAccounts(); findChild(app, 'accountsPage').scroll(100);"
-                        " click('background-sync'); reply('error_settings_changed', {}, 'save_settings'); reply('settings')",
+                        " click('background-sync'); reply('error_settings_changed', {}, 'save_settings'); reply('settings', {installed: true})",
+    "accounts-not-installed": "synced(); accounts(two()); app.openAccounts(); app.installed = false; wait(30); findChild(app, 'accountsPage').scroll(100)",
     "accounts-off": "synced(); range([]); accounts(two('off'))",
     "sign-in": "synced(); status({offline: false, waiting: 0, held: 0, failed: 0, conflicts: 0})",
 }
@@ -125,7 +126,7 @@ Item {
             app.cameFrom = ""
             app.connected()
             status({})
-            reply("hello")
+            reply("hello", {installed: true})
             reply("calendars")
             accounts(fixtures.accounts.reply.accounts)
             range(fixtures.range.reply.events)
@@ -185,7 +186,7 @@ Item {
         function deletedConflict() {
             changed("Workshop with Bern", event => {
                 Object.assign(event.edit, {operation: "delete", changed: [], choices: ["delete_anyway", "keep_theirs"]})
-                Object.assign(event.edit.theirs, {start_time: "13:00", title: event.title})
+                Object.assign(event.edit.theirs, {start_time: "13:00", title: event.title, guests: 6})
             })
         }
         function longConflict() {

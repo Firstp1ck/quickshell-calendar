@@ -40,8 +40,9 @@ Rectangle {
     property string message: ""
     property string messageFrom: "" // the request that failed
 
-    property var settings: ({default_calendar: null, first_weekday: "monday", background_sync: true})
+    property var settings: ({default_calendar: null, first_weekday: "monday", background_sync: true, reminders: true})
     property string revision // of the settings file
+    property bool installed: true
     property var savings: [] // changed settings, [{name, value}], of which the first is being saved
     property var settingProblems: ({}) // name of a setting: why it was not saved
     property var wishes: ({}) // account or calendar: whether the user just switched it on
@@ -206,6 +207,7 @@ Rectangle {
     function takeSettings(reply) {
         settings = reply.settings
         revision = reply.revision
+        installed = reply.installed
     }
     // One after the other, because each needs the revision that the one before left.
     function changeSetting(name, value) {
@@ -217,7 +219,9 @@ Rectangle {
         settingProblems = Object.assign({}, settingProblems, {[name]: ""})
         send("save_settings", {settings: Object.assign({}, settings, {[name]: value}), revision: revision}, reply => {
             if (reply.ok) takeSettings(reply)
-            else settingProblems = Object.assign({}, settingProblems, {[name]: reply.message})
+            // A saved setting can have a problem too.
+            const problem = reply.ok ? reply.problem?.message : reply.message
+            if (problem) settingProblems = Object.assign({}, settingProblems, {[name]: problem})
             if (reply.code === "settings_changed") {
                 // The others would fail for the same reason.
                 savings = []
@@ -518,6 +522,7 @@ Rectangle {
         if (page === "accounts") checkAccounts()
         if (page !== "event") cancelSeries()
         if (page === "editor") editor.focusTitle()
+        else if (page === "accounts") accountsView.focusTop()
         else currentView.forceActiveFocus()
     }
     // A view that opens starts at the day, not at the event that had the focus there before.
@@ -745,8 +750,9 @@ Rectangle {
                 visible: app.page === "event"
                 event: app.opened
                 calendarName: calendar?.name ?? app.opened?.edit?.calendar_name ?? ""
-                accountLabel: (app.accounts ?? []).find(each => each.account === app.opened?.account)?.label
-                    ?? app.opened?.edit?.account_label ?? ""
+                readonly property var account: (app.accounts ?? []).find(each => each.account === app.opened?.account)
+                provider: account?.provider ?? ""
+                accountLabel: account?.label ?? app.opened?.edit?.account_label ?? ""
                 onEditRequested: event => app.openEditor(event, event, false)
                 onDeleteRequested: (event, whole) => app.deleteEvent(event, whole)
                 onSeriesRequested: (event, purpose) => app.askSeries(event, purpose)
@@ -768,6 +774,7 @@ Rectangle {
                 settings: Object.assign({}, app.settings, ...app.savings.map(each => ({[each.name]: each.value})))
                 defaultCalendar: app.defaultCalendar
                 settingProblems: app.settingProblems
+                installed: app.installed
                 goaProblem: app.goaProblem?.message ?? ""
                 addProblem: app.addProblem
                 syncing: !!app.status?.syncing

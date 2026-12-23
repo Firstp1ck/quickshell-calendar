@@ -70,7 +70,7 @@ Item {
             app.disconnected()
             app.connected()
             compare(sent.map(message => message.request), ["hello"])
-            answer("hello", {settings: {default_calendar: null, first_weekday: "sunday", background_sync: true}})
+            answer("hello", {settings: {default_calendar: null, first_weekday: "sunday", background_sync: true, reminders: true}})
             tryCompare(app, "firstDay", "2026-03-01")
             answer("range")
             wait(20)
@@ -80,7 +80,7 @@ Item {
             const range = asked("range").pop()
             compare([range.start, range.end], ["2026-03-01", "2026-04-12"])
             app.receive({event: "changed", what: ["settings"]})
-            app.receive({reply: sent[sent.length - 1].id, ok: true, settings: fixtures.hello.reply.settings, revision: "2", problem: null})
+            app.receive({reply: sent[sent.length - 1].id, ok: true, settings: fixtures.hello.reply.settings, installed: true, revision: "2", problem: null})
             tryCompare(app, "firstDay", "2026-02-23")
             compare(new Set(sent.map(message => message.id)).size, sent.length)
         }
@@ -113,7 +113,7 @@ Item {
             }
         }
         function test_late_settings_and_calendars_are_dropped() {
-            const settings = first => ({ok: true, settings: {default_calendar: null, first_weekday: first, background_sync: true}, revision: "2", problem: null})
+            const settings = first => ({ok: true, settings: {default_calendar: null, first_weekday: first, background_sync: true, reminders: true}, installed: true, revision: "2", problem: null})
             const calendars = name => ({ok: true, calendars: [Object.assign({}, fixtures.calendars.reply.calendars[0], {name: name})]})
             for (let round = 0; round < 2; round++) app.receive({event: "changed", what: ["settings", "calendars"]})
             const [oldSettings, newSettings] = asked("settings")
