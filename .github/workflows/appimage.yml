@@ -1,0 +1,68 @@
+name: AppImage
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to publish from main
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the release tag matches main
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          version=$(PYTHONPATH=quickshell/calendar python3 -c 'from version import __version__; print(__version__)')
+          test "$RELEASE_TAG" = "v$version"
+          test "$(git rev-parse "$RELEASE_TAG^{commit}")" = "$GITHUB_SHA"
+      - name: Build and smoke test the AppImage
+        run: |
+          mkdir -p dist
+          docker run --rm --memory=5g --memory-swap=5g --cpus=2 --pids-limit=512 -e RUN_TESTS=1 -e BUILD_JOBS=2 \
+            -v "$PWD:/repo:ro" -v "$PWD/dist:/output" ubuntu:24.04 \
+            bash /repo/packaging/build-appimage.sh /output
+      - name: Verify without installed Python, Quickshell or zone data
+        run: |
+          appimages=(dist/*.AppImage)
+          test "${#appimages[@]}" -eq 1
+          docker run --rm --memory=2g --memory-swap=2g --cpus=2 --pids-limit=128 \
+            -v "$PWD/dist:/artifacts:ro" -v "$PWD:/repo:ro" ubuntu:24.04 \
+            bash /repo/packaging/verify-clean-runtime.sh "/artifacts/${appimages[0]##*/}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: quickshell-calendar-x86_64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Download the verified build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name quickshell-calendar-x86_64 --dir dist
+      - name: Package sources with the AppImage and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: bash packaging/publish-release.sh "$RELEASE_TAG" dist
