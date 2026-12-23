@@ -52,6 +52,9 @@ SCENES = {
     "event-whole-series-discard": "wholeSeries({}); click('discard')",
     "conflict-whole-series": "wholeSeries({state: 'conflict', choices: ['delete_anyway', 'keep_theirs'],"
                              " theirs: Object.assign({}, app.events.find(each => each.title === 'Workshop with Bern').edit.theirs, {guests: 6})})",
+    "conflict-series-date": "seriesConflict(); open('Exception title')",
+    "event-not-found": "open('Quarter planning'); app.receive({event: 'changed', what: ['events']}); range([]);"
+                       " reply('error_not_found', {}, 'event')",
     "event-loading-series": "open('Team meeting'); click('edit-button'); click('answer-edit-series')",
     "conflict-delete": "deletedConflict(); open('Workshop with Bern')",
     "conflict-long": "longConflict(); open('Workshop with Bern')",
@@ -229,6 +232,14 @@ Item {
             const failed = app.events.find(each => each.title === "Budget 2027").edit
             app.openEvent(Object.assign({}, fixtures.load_series.reply.series,
                 {series: false, edit: Object.assign({}, failed, {scope: "series"}, edit)}))
+        }
+        function seriesConflict() {
+            const event = app.events.find(each => each.title === "Workshop with Bern")
+            const edit = Object.assign({}, event.edit, {scope: "series", changed: ["title"]})
+            const list = JSON.parse(JSON.stringify(fixtures.accounts.reply.accounts))
+            list[0].edits = [Object.assign({}, fixtures.load_series.reply.series, {series: false, title: "My series title", edit: edit})]
+            accounts(list)
+            changed("Team meeting", each => Object.assign(each, {title: "Exception title", edit: edit}))
         }
         function ofSeries() {
             const list = JSON.parse(JSON.stringify(fixtures.accounts.reply.accounts))

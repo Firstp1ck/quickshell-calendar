@@ -451,6 +451,11 @@ Rectangle {
         seriesAsked += 1
         if (eventView.asking === "loading") eventView.asking = ""
     }
+    // The open edit of a series holds the series, also without a connection.
+    function openSeries(event) {
+        return [].concat(...(accounts ?? []).map(each => each.edits)).find(each => Words.isWholeSeries(each)
+            && each.edit.operation_id === event?.edit?.operation_id) ?? null
+    }
     function askSeries(event, purpose) {
         report("")
         const take = series => {
@@ -463,9 +468,7 @@ Rectangle {
             eventView.series = series
             eventView.asking = "delete-series"
         }
-        // The open edit of a series holds the series, also without a connection.
-        const open = [].concat(...(accounts ?? []).map(each => each.edits)).find(each => Words.isWholeSeries(each)
-            && each.edit.operation_id === event.edit?.operation_id)
+        const open = openSeries(event)
         if (open) {
             take(open)
             return
@@ -794,6 +797,7 @@ Rectangle {
                 anchors.fill: parent
                 visible: app.page === "event"
                 event: app.opened
+                openSeries: app.openSeries(app.opened)
                 calendarName: calendar?.name ?? app.opened?.edit?.calendar_name ?? ""
                 readonly property var account: (app.accounts ?? []).find(each => each.account === app.opened?.account)
                 provider: account?.provider ?? ""
