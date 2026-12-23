@@ -9,12 +9,15 @@ Button {
     property string hint: text
     property bool symbol: false
     property int symbolSize: theme.heading
-    implicitHeight: 32
+    implicitHeight: theme.control
     implicitWidth: Math.max(34, contentItem.implicitWidth + (symbol ? 16 : 24))
     padding: 0
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     Accessible.name: hint
+    // Whether Enter presses a button depends on the desktop, and a held key must not press twice.
+    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) click() }
+    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click() }
     ToolTip.visible: hovered && hint !== text
     ToolTip.delay: 500
     ToolTip.text: hint

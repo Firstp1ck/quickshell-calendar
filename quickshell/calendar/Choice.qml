@@ -26,6 +26,7 @@ Row {
             text: modelData.text
             selected: modelData.value === choice.value
             outlined: true
+            focusPolicy: Qt.TabFocus
             Accessible.role: Accessible.RadioButton
             Accessible.checked: selected
             onClicked: if (!selected) choice.chosen(modelData.value)

@@ -16,6 +16,13 @@ function days(first, count) {
     return Array.from({length: count}, (_, index) => addDays(first, index))
 }
 
+// The same day `count` months later, or the last day of a shorter month.
+function addMonths(day, count) {
+    const months = Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7)) - 1 + count
+    const length = new Date(Date.UTC(Math.floor(months / 12), months % 12 + 1, 0)).getUTCDate()
+    return new Date(Date.UTC(Math.floor(months / 12), months % 12, Math.min(Number(day.slice(8)), length))).toISOString().slice(0, 10)
+}
+
 // The first day of the week that holds `day`. `firstWeekday` is "monday" or "sunday".
 function weekStart(day, firstWeekday) {
     const weekday = new Date(day + "T00:00:00Z").getUTCDay()
@@ -84,4 +91,25 @@ function overlapColumns(segments) {
     }
     close()
     return placed
+}
+
+// Bars for the events that touch the consecutive days `shown`: {event, from, to, lane, first, last}.
+// `from` and `to` are positions in `shown`. A bar keeps its lane on all its days, and bars in one lane
+// never overlap. `first` and `last` tell whether the event begins and ends within `shown`.
+function spanBars(events, shown) {
+    const lanes = []
+    const bars = []
+    const end = shown.length - 1
+    for (const event of events) {
+        const last = lastDay(event)
+        if (event.start_date > shown[end] || last < shown[0]) continue
+        const bar = {event: event, first: event.start_date >= shown[0], last: last <= shown[end]}
+        bar.from = bar.first ? shown.indexOf(event.start_date) : 0
+        bar.to = bar.last ? shown.indexOf(last) : end
+        const free = lanes.findIndex(taken => !taken.slice(bar.from, bar.to + 1).includes(true))
+        bar.lane = free < 0 ? lanes.push(shown.map(() => false)) - 1 : free
+        lanes[bar.lane].fill(true, bar.from, bar.to + 1)
+        bars.push(bar)
+    }
+    return bars
 }
