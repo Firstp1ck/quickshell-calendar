@@ -7,7 +7,7 @@
     "goa_problem": null,
     "accounts": [
       {
-        "account": "account_1700000002_0",
+        "account": "384021c281958ba78e26abb4",
         "provider": "ms_graph",
         "label": "anna.meier@work.example.com",
         "color": "#0277bd",
@@ -17,9 +17,9 @@
         "problem": null,
         "edits": [
           {
-            "key": "0e55d6b7ebbe2261facb627f",
-            "calendar": "32d36dd55e2e80f4b738e2be",
-            "account": "account_1700000002_0",
+            "key": "00aff43c531bba063499c6d3",
+            "calendar": "d27a8932b426da2cd3278501",
+            "account": "384021c281958ba78e26abb4",
             "color": "#0277bd",
             "version": "\"budget-1\"",
             "title": "Budget 2027",
@@ -53,9 +53,9 @@
             }
           },
           {
-            "key": "8b12b831b4a68fa33d142b96",
-            "calendar": "32d36dd55e2e80f4b738e2be",
-            "account": "account_1700000002_0",
+            "key": "444aa541863dbc7a59953561",
+            "calendar": "d27a8932b426da2cd3278501",
+            "account": "384021c281958ba78e26abb4",
             "color": "#0277bd",
             "version": "\"workshop-2\"",
             "title": "Workshop with Bern",
@@ -99,9 +99,9 @@
             }
           },
           {
-            "key": "f49558a4a841b8f45466d472",
-            "calendar": "32d36dd55e2e80f4b738e2be",
-            "account": "account_1700000002_0",
+            "key": "f9bfa1287cee2570044f7eb0",
+            "calendar": "d27a8932b426da2cd3278501",
+            "account": "384021c281958ba78e26abb4",
             "color": "#0277bd",
             "version": "\"training-1\"",
             "title": "Safety training, part 1",
@@ -137,7 +137,7 @@
         ]
       },
       {
-        "account": "account_1700000001_0",
+        "account": "b3361670e37eea99faaf9f8a",
         "provider": "google",
         "label": "anna@example.com",
         "color": "#0b8043",
@@ -148,8 +148,8 @@
         "edits": [
           {
             "key": "11111111111111111111111111111111",
-            "calendar": "c9cacbc13649fe73cc941c0f",
-            "account": "account_1700000001_0",
+            "calendar": "525e399e8929790800261b08",
+            "account": "b3361670e37eea99faaf9f8a",
             "color": "#0b8043",
             "version": "",
             "title": "Pottery course",
@@ -183,9 +183,9 @@
             }
           },
           {
-            "key": "eac4ddb2d624dd167f7b0bb2",
-            "calendar": "c9cacbc13649fe73cc941c0f",
-            "account": "account_1700000001_0",
+            "key": "a1a68516d05752e662defb64",
+            "calendar": "525e399e8929790800261b08",
+            "account": "b3361670e37eea99faaf9f8a",
             "color": "#0b8043",
             "version": "\"dentist-1\"",
             "title": "Dentist",
@@ -219,9 +219,9 @@
             }
           },
           {
-            "key": "0e1edb5aa377c6c276f31b5b",
-            "calendar": "c9cacbc13649fe73cc941c0f",
-            "account": "account_1700000001_0",
+            "key": "ce31e1b8b91d82c77880218e",
+            "calendar": "525e399e8929790800261b08",
+            "account": "b3361670e37eea99faaf9f8a",
             "color": "#0b8043",
             "version": "\"library-1\"",
             "title": "Return library books",
@@ -257,7 +257,7 @@
         ]
       },
       {
-        "account": "account_1700000003_0",
+        "account": "800aa6468a487db19611b807",
         "provider": "google",
         "label": "club@example.com",
         "color": "#ad1457",
@@ -268,7 +268,7 @@
         "edits": []
       },
       {
-        "account": "account_1700000004_0",
+        "account": "c2c4aacb3299cf29e5c0ea87",
         "provider": "ms_graph",
         "label": "anna@old.example.com",
         "color": "#b34700",
@@ -280,7 +280,7 @@
           {
             "key": "77777777777777777777777777777777",
             "calendar": null,
-            "account": "account_1700000004_0",
+            "account": "c2c4aacb3299cf29e5c0ea87",
             "color": "#b34700",
             "version": "",
             "title": "Handover",

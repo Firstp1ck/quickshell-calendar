@@ -262,9 +262,13 @@ def changes(event, seen, fields, zone):
     """
     wanted, before = _read_texts(fields), _read_texts(seen)
     changed = {name: wanted[name] for name in TEXTS if wanted[name] != before[name]}
-    if fields["repeat"] != seen["repeat"]:
-        changed["repeat"] = _repeat(fields["repeat"], read_day(fields["start_date"], "start_date"))
-    if all(fields[name] == seen[name] for name in LOCAL_TIMES):
+    moved = any(fields[name] != seen[name] for name in LOCAL_TIMES)
+    if moved or fields["repeat"] != seen["repeat"]:
+        # A moved start can also pass the last day of an unchanged rule.
+        repeat = _repeat(fields["repeat"], read_day(fields["start_date"], "start_date"))
+        if repeat != seen["repeat"]:
+            changed["repeat"] = repeat
+    if not moved:
         return changed
     kept = {}
     if not fields["all_day"] and not event["all_day"]:

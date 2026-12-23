@@ -10,9 +10,9 @@
     "coverage": {"complete": true, "loading": false, "read_at": "2026-03-09T08:30"},
     "events": [
       {
-        "key": "743735959bdeb05160a28041",
-        "calendar": "c9cacbc13649fe73cc941c0f",
-        "account": "account_1700000001_0",
+        "key": "d1766cc20cb92662c7a588ee",
+        "calendar": "525e399e8929790800261b08",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "\"ski-1\"",
         "title": "Ski week",
@@ -34,9 +34,9 @@
         "edit": null
       },
       {
-        "key": "75a2e1c7dc818627c085958c",
-        "calendar": "32d36dd55e2e80f4b738e2be",
-        "account": "account_1700000002_0",
+        "key": "41129598b06d6e352a72a7a1",
+        "calendar": "d27a8932b426da2cd3278501",
+        "account": "384021c281958ba78e26abb4",
         "color": "#0277bd",
         "version": "\"team-03-02-1\"",
         "title": "Team meeting",
@@ -61,9 +61,9 @@
         "edit": null
       },
       {
-        "key": "5d46e0a37f85dec30c75cbc3",
-        "calendar": "c9cacbc13649fe73cc941c0f",
-        "account": "account_1700000001_0",
+        "key": "10f5661d324621f70db9342e",
+        "calendar": "525e399e8929790800261b08",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "\"night-1\"",
         "title": "Night train to Hamburg",
@@ -85,9 +85,9 @@
         "edit": null
       },
       {
-        "key": "5c88a25ae7214cbb03aa1d0e",
-        "calendar": "32d36dd55e2e80f4b738e2be",
-        "account": "account_1700000002_0",
+        "key": "802ef8b94d3ac48a3bfe5ab5",
+        "calendar": "d27a8932b426da2cd3278501",
+        "account": "384021c281958ba78e26abb4",
         "color": "#0277bd",
         "version": "\"team-03-09-1\"",
         "title": "Team meeting",
@@ -112,9 +112,9 @@
         "edit": null
       },
       {
-        "key": "7e276c23edf27b919f8de2fd",
-        "calendar": "c9724cd2bf4ed095d90c9beb",
-        "account": "account_1700000001_0",
+        "key": "47e10e7d1ec8af82acfa5ed9",
+        "calendar": "a65ad2b89aa24417aa782dee",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "\"birthday-1\"",
         "title": "Birthday Tim",
@@ -136,9 +136,9 @@
         "edit": null
       },
       {
-        "key": "c9d80f4f189ad2c6aa17ce61",
-        "calendar": "32d36dd55e2e80f4b738e2be",
-        "account": "account_1700000002_0",
+        "key": "187e8f67916fb3601705aa64",
+        "calendar": "d27a8932b426da2cd3278501",
+        "account": "384021c281958ba78e26abb4",
         "color": "#0277bd",
         "version": "\"planning-1\"",
         "title": "Quarter planning",
@@ -160,9 +160,9 @@
         "edit": null
       },
       {
-        "key": "64a88ba62184fadff282a438",
-        "calendar": "32d36dd55e2e80f4b738e2be",
-        "account": "account_1700000002_0",
+        "key": "4a42d7259e33dc7101a95e70",
+        "calendar": "d27a8932b426da2cd3278501",
+        "account": "384021c281958ba78e26abb4",
         "color": "#0277bd",
         "version": "\"review-1\"",
         "title": "Design review",
@@ -184,9 +184,9 @@
         "edit": null
       },
       {
-        "key": "4d32888a4e44afc192176031",
-        "calendar": "32d36dd55e2e80f4b738e2be",
-        "account": "account_1700000002_0",
+        "key": "4c95bb025ebe6c316b5c47d7",
+        "calendar": "d27a8932b426da2cd3278501",
+        "account": "384021c281958ba78e26abb4",
         "color": "#0277bd",
         "version": "\"interview-1\"",
         "title": "Interview",
@@ -208,9 +208,9 @@
         "edit": null
       },
       {
-        "key": "2f37dd83dfda6a85f38c6b8c",
-        "calendar": "c9724cd2bf4ed095d90c9beb",
-        "account": "account_1700000001_0",
+        "key": "a40161c8f2ab540da0169730",
+        "calendar": "a65ad2b89aa24417aa782dee",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "\"concert-1\"",
         "title": "School concert",
@@ -232,9 +232,9 @@
         "edit": null
       },
       {
-        "key": "eac4ddb2d624dd167f7b0bb2",
-        "calendar": "c9cacbc13649fe73cc941c0f",
-        "account": "account_1700000001_0",
+        "key": "a1a68516d05752e662defb64",
+        "calendar": "525e399e8929790800261b08",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "\"dentist-1\"",
         "title": "Dentist",
@@ -268,9 +268,9 @@
         }
       },
       {
-        "key": "0e55d6b7ebbe2261facb627f",
-        "calendar": "32d36dd55e2e80f4b738e2be",
-        "account": "account_1700000002_0",
+        "key": "00aff43c531bba063499c6d3",
+        "calendar": "d27a8932b426da2cd3278501",
+        "account": "384021c281958ba78e26abb4",
         "color": "#0277bd",
         "version": "\"budget-1\"",
         "title": "Budget 2027",
@@ -304,9 +304,9 @@
         }
       },
       {
-        "key": "40d9cf9b4e023e603e508486",
-        "calendar": "c9cacbc13649fe73cc941c0f",
-        "account": "account_1700000001_0",
+        "key": "c79bfba10322e1985586dbfe",
+        "calendar": "525e399e8929790800261b08",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "\"dinner-1\"",
         "title": "Dinner with Lea",
@@ -328,9 +328,9 @@
         "edit": null
       },
       {
-        "key": "264213913315243d5ea6ea30",
-        "calendar": "d4f92950b02ad2234a908489",
-        "account": "account_1700000003_0",
+        "key": "1334e0ff6119facd2af143e8",
+        "calendar": "7a0818caa18a9d7fc5f0b880",
+        "account": "800aa6468a487db19611b807",
         "color": "#ad1457",
         "version": "\"match-1\"",
         "title": "Home match",
@@ -352,9 +352,9 @@
         "edit": null
       },
       {
-        "key": "d9a7282b7c580a0c069aeb3d",
-        "calendar": "32d36dd55e2e80f4b738e2be",
-        "account": "account_1700000002_0",
+        "key": "8a08012535a5561c4d168095",
+        "calendar": "d27a8932b426da2cd3278501",
+        "account": "384021c281958ba78e26abb4",
         "color": "#0277bd",
         "version": "\"team-03-16-1\"",
         "title": "Team meeting",
@@ -379,9 +379,9 @@
         "edit": null
       },
       {
-        "key": "8b12b831b4a68fa33d142b96",
-        "calendar": "32d36dd55e2e80f4b738e2be",
-        "account": "account_1700000002_0",
+        "key": "444aa541863dbc7a59953561",
+        "calendar": "d27a8932b426da2cd3278501",
+        "account": "384021c281958ba78e26abb4",
         "color": "#0277bd",
         "version": "\"workshop-2\"",
         "title": "Workshop with Bern",
@@ -425,9 +425,9 @@
         }
       },
       {
-        "key": "0e1edb5aa377c6c276f31b5b",
-        "calendar": "c9cacbc13649fe73cc941c0f",
-        "account": "account_1700000001_0",
+        "key": "ce31e1b8b91d82c77880218e",
+        "calendar": "525e399e8929790800261b08",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "\"library-1\"",
         "title": "Return library books",
@@ -462,8 +462,8 @@
       },
       {
         "key": "11111111111111111111111111111111",
-        "calendar": "c9cacbc13649fe73cc941c0f",
-        "account": "account_1700000001_0",
+        "calendar": "525e399e8929790800261b08",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "",
         "title": "Pottery course",
@@ -497,9 +497,9 @@
         }
       },
       {
-        "key": "2f1b81f8aa9b9eab3bd2be43",
-        "calendar": "d4f92950b02ad2234a908489",
-        "account": "account_1700000003_0",
+        "key": "bd55b621aa79ee5cf98824dc",
+        "calendar": "7a0818caa18a9d7fc5f0b880",
+        "account": "800aa6468a487db19611b807",
         "color": "#ad1457",
         "version": "\"camp-1\"",
         "title": "Training camp",
@@ -521,9 +521,9 @@
         "edit": null
       },
       {
-        "key": "e9f823c101f0ae4ac06be7be",
-        "calendar": "c9cacbc13649fe73cc941c0f",
-        "account": "account_1700000001_0",
+        "key": "fad8498b9c4be80a10c65cd5",
+        "calendar": "525e399e8929790800261b08",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "\"parcel-1\"",
         "title": "Pick up parcel",
@@ -545,9 +545,9 @@
         "edit": null
       },
       {
-        "key": "a56ddac875045ed9f693a931",
-        "calendar": "32d36dd55e2e80f4b738e2be",
-        "account": "account_1700000002_0",
+        "key": "ace3afd9d9fe69b094ee7cae",
+        "calendar": "d27a8932b426da2cd3278501",
+        "account": "384021c281958ba78e26abb4",
         "color": "#0277bd",
         "version": "\"team-03-23-1\"",
         "title": "Team meeting",
@@ -572,9 +572,9 @@
         "edit": null
       },
       {
-        "key": "f49558a4a841b8f45466d472",
-        "calendar": "32d36dd55e2e80f4b738e2be",
-        "account": "account_1700000002_0",
+        "key": "f9bfa1287cee2570044f7eb0",
+        "calendar": "d27a8932b426da2cd3278501",
+        "account": "384021c281958ba78e26abb4",
         "color": "#0277bd",
         "version": "\"training-1\"",
         "title": "Safety training, part 1",
@@ -610,7 +610,7 @@
       {
         "key": "77777777777777777777777777777777",
         "calendar": null,
-        "account": "account_1700000004_0",
+        "account": "c2c4aacb3299cf29e5c0ea87",
         "color": "#b34700",
         "version": "",
         "title": "Handover",
@@ -644,9 +644,9 @@
         }
       },
       {
-        "key": "adf7a2190c414d4857d88062",
-        "calendar": "c9cacbc13649fe73cc941c0f",
-        "account": "account_1700000001_0",
+        "key": "f4e437394300856fee98b96d",
+        "calendar": "525e399e8929790800261b08",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "\"run-1\"",
         "title": "Night run",
@@ -668,9 +668,9 @@
         "edit": null
       },
       {
-        "key": "eb1afd154346473b6067b419",
-        "calendar": "c9724cd2bf4ed095d90c9beb",
-        "account": "account_1700000001_0",
+        "key": "e8fef939ca3c6b20b8890161",
+        "calendar": "a65ad2b89aa24417aa782dee",
+        "account": "b3361670e37eea99faaf9f8a",
         "color": "#0b8043",
         "version": "\"easter-1\"",
         "title": "Easter weekend",

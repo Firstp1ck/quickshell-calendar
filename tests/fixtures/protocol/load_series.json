@@ -1,13 +1,13 @@
 {
   "wave": "3",
-  "request": {"id": 17, "request": "load_series", "key": "a56ddac875045ed9f693a931"},
+  "request": {"id": 17, "request": "load_series", "key": "ace3afd9d9fe69b094ee7cae"},
   "reply": {
     "reply": 17,
     "ok": true,
     "series": {
-      "key": "cd6b901ee47c5881ab3f96a1",
-      "calendar": "32d36dd55e2e80f4b738e2be",
-      "account": "account_1700000002_0",
+      "key": "c8b9e3db686c4b7283330a7b",
+      "calendar": "d27a8932b426da2cd3278501",
+      "account": "384021c281958ba78e26abb4",
       "color": "#0277bd",
       "version": "\"team-7\"",
       "title": "Team meeting",

@@ -14,9 +14,19 @@ import model
 from store import ACCOUNT_COLORS, Outdated, Refused, Store, StoreError
 
 ZONE = "Europe/Zurich"
-ANNA = {"account_id": "account_1", "provider": "google", "identity": "anna@example.com", "label": "Anna",
+ANNA = {"goa_id": "account_1", "provider": "google", "identity": "anna@example.com", "label": "Anna",
         "attention": False, "calendar_on": True}
-HOME = model.key("account_1", "home")
+
+
+def account_id(account):
+    return model.key(account["goa_id"], account["provider"], account["identity"])
+
+
+ANNA_ID = account_id(ANNA)
+ANNA_AGAIN = {**ANNA, "goa_id": "account_9"}
+AGAIN_ID = account_id(ANNA_AGAIN)
+TIM = {**ANNA, "identity": "tim@example.com", "label": "Tim"}
+HOME = model.key(ANNA_ID, "home")
 MARCH, APRIL = "2026-03", "2026-04"
 
 CLAIM = """
@@ -68,10 +78,10 @@ class StoreCase(unittest.TestCase):
     def add_account(self, *accounts):
         self.store.apply_accounts(accounts)
         for account in accounts:
-            self.store.replace_calendars(account["account_id"], [
+            self.store.replace_calendars(account_id(account), [
                 {"provider_calendar_id": "home", "name": "Home", "writable": True, "main": True},
                 {"provider_calendar_id": "team", "name": "Team", "writable": True, "main": False}],
-                self.store.account_revision(account["account_id"]))
+                self.store.account_revision(account_id(account)))
 
     def read(self, month, *events, calendar=HOME):
         self.store.replace_months(calendar, [month], events, self.store.calendar_revision(calendar))
@@ -84,7 +94,7 @@ class StoreCase(unittest.TestCase):
         return [each["title"] for each in self.shown(*limits)]
 
     def key(self, event_id="e1"):
-        return model.key("account_1", "home", event_id)
+        return model.key(ANNA_ID, "home", event_id)
 
     def find(self, event_id="e1"):
         return self.store.find(self.key(event_id))
@@ -168,7 +178,7 @@ class FileTest(StoreCase):
 
 class AccountTest(StoreCase):
     def other(self, number, **changes):
-        return {**ANNA, "account_id": f"account_{number}", "identity": f"{number}@example.com", **changes}
+        return {**ANNA, "goa_id": f"account_{number}", "identity": f"{number}@example.com", **changes}
 
     def colors(self):
         return {each["id"]: each["color"] for each in self.store.accounts()}
@@ -188,7 +198,7 @@ class AccountTest(StoreCase):
         for count in range(1, 11):
             self.store.apply_accounts(accounts[:count])
         colors = self.colors()
-        self.assertEqual([colors[each["account_id"]] for each in accounts], [*ACCOUNT_COLORS, *ACCOUNT_COLORS[:2]])
+        self.assertEqual([colors[account_id(each)] for each in accounts], [*ACCOUNT_COLORS, *ACCOUNT_COLORS[:2]])
         self.restart()
         self.store.apply_accounts(accounts)
         self.assertEqual(self.colors(), colors)
@@ -196,18 +206,19 @@ class AccountTest(StoreCase):
     def test_added_again_account_keeps_its_color(self):
         second = self.other(2)
         self.store.apply_accounts([ANNA, second])
-        color = self.colors()["account_2"]
+        color = self.colors()[account_id(second)]
         self.store.apply_accounts([ANNA])
-        self.assertEqual(list(self.colors()), ["account_1"])
+        self.assertEqual(list(self.colors()), [ANNA_ID])
         self.store.apply_accounts([ANNA, self.other(3)])
-        self.assertNotIn(self.colors()["account_3"], (self.colors()["account_1"], color))
-        self.store.apply_accounts([ANNA, self.other(3), {**second, "account_id": "account_9"}])
-        self.assertEqual(self.colors()["account_9"], color)
+        self.assertNotIn(self.colors()[account_id(self.other(3))], (self.colors()[ANNA_ID], color))
+        again = {**second, "goa_id": "account_9"}
+        self.store.apply_accounts([ANNA, self.other(3), again])
+        self.assertEqual(self.colors()[account_id(again)], color)
 
     def test_four_states(self):
         state = lambda: self.store.accounts()[0]["state"]
         self.assertEqual(state(), "active")
-        self.store.set_account_enabled("account_1", False, self.lock())
+        self.store.set_account_enabled(ANNA_ID, False, self.lock())
         self.assertEqual(state(), "off")
         self.assertTrue(self.store.apply_accounts([{**ANNA, "calendar_on": False}]))
         self.assertEqual(state(), "off_in_goa")
@@ -222,7 +233,7 @@ class AccountTest(StoreCase):
         self.update(operation(1), self.find(), {"title": "Brunch"})
         writes = self.store.calendar_revision(HOME)
         with SendLock(self.folder) as lock:
-            self.store.set_account_enabled("account_1", False, lock)
+            self.store.set_account_enabled(ANNA_ID, False, lock)
             self.assertEqual(self.store.sendable(), [])
             self.assertIsNone(self.store.claim(operation(1), lock))
         with self.assertRaises(Outdated):
@@ -231,16 +242,16 @@ class AccountTest(StoreCase):
         self.assertEqual(self.titles(), ["Brunch"])
         self.refused("account_inactive", self.store.queue_create, operation(2), HOME, wanted())
         with SendLock(self.folder) as lock:
-            self.store.set_account_enabled("account_1", True, lock)
+            self.store.set_account_enabled(ANNA_ID, True, lock)
         self.assertEqual(self.store.sendable(), [operation(1)])
 
     def test_late_calendar_list_of_an_inactive_account_is_dropped(self):
-        revision = self.store.account_revision("account_1")
+        revision = self.store.account_revision(ANNA_ID)
         self.store.apply_accounts([{**ANNA, "calendar_on": False}])
         with self.assertRaises(Outdated):
-            self.store.replace_calendars("account_1", [], revision)
+            self.store.replace_calendars(ANNA_ID, [], revision)
         with self.assertRaises(Outdated):
-            self.store.account_revision("account_1")
+            self.store.account_revision(ANNA_ID)
         self.assertEqual(len(self.store.calendars()), 2)
 
     def test_edits_are_never_sent_with_another_identity(self):
@@ -249,22 +260,59 @@ class AccountTest(StoreCase):
         self.assertEqual(self.store.sendable(), [])
         self.assertIsNone(self.store.claim(operation(1), self.lock()))
 
-    def test_another_identity_under_a_known_id_starts_empty(self):
+    def test_another_identity_under_a_known_goa_id_is_another_account(self):
         self.read(MARCH, event(), event("e2", title="Private"))
         self.update(operation(1), self.find(), {"title": "Brunch"})
-        revision = self.store.calendar_revision(HOME)
-        self.assertTrue(self.store.apply_accounts([{**ANNA, "identity": "tim@example.com"}]))
+        entry = self.entry()
+        self.assertTrue(self.store.apply_accounts([TIM]))
         self.assertEqual((self.titles(), self.store.calendars()), (["Brunch"], []))
-        self.assertEqual([each["state"] for each in self.store.accounts()], ["active", "removed"])
-        self.assertEqual((self.entry()["identity"], self.store.sendable()), ("anna@example.com", []))
-        self.add_account({**ANNA, "identity": "tim@example.com"})
+        self.assertEqual([(each["id"], each["goa_id"], each["state"]) for each in self.store.accounts()],
+                         [(account_id(TIM), "account_1", "active"), (ANNA_ID, "account_1", "removed")])
+        self.assertEqual((self.entry(), self.store.sendable()), (entry, []))
+
+        # Anna comes back, under the same GOA ID or another one, and has to send her edit herself.
+        for anna in (ANNA, ANNA_AGAIN):
+            self.store.apply_accounts([anna])
+            self.assertEqual((self.entry()["account_id"], self.entry()["needs_send"]), (account_id(anna), 1))
+            self.assertEqual(self.store.sendable(), [])
+
+    def test_reads_of_a_provider_never_reach_another_one_under_the_same_goa_id(self):
+        microsoft = {**ANNA, "provider": "ms_graph"}
+        self.store.apply_accounts([microsoft])
+        revision = self.store.account_revision(account_id(microsoft))
+        self.store.apply_accounts([ANNA])
         with self.assertRaises(Outdated):
-            self.store.replace_months(HOME, [MARCH], [event()], revision)
-        self.read(MARCH, event(title="Tim's"))
-        self.assertEqual(sorted(self.titles()), ["Brunch", "Tim's"])
-        # Anna comes back under another ID and gets her edit.
-        self.add_account({**ANNA, "identity": "tim@example.com"}, {**ANNA, "account_id": "account_9"})
-        self.assertEqual((self.entry()["account_id"], self.entry()["needs_send"]), ("account_9", 1))
+            self.store.replace_calendars(account_id(microsoft), [], revision)
+        self.assertNotEqual(self.store.account_revision(ANNA_ID), revision)
+        self.store.apply_accounts([microsoft])
+        with self.assertRaises(Outdated):
+            self.store.replace_calendars(account_id(microsoft), [], revision)
+
+    def test_an_open_editor_never_reaches_the_event_of_another_identity(self):
+        self.read(MARCH, event())
+        opened = self.find()
+        self.add_account(TIM)
+        self.read(MARCH, event(title="Tim's"), calendar=model.key(account_id(TIM), "home"))
+        self.refused("not_found", self.delete, operation(1), opened)
+        self.refused("not_found", self.update, operation(2), opened, {"title": "Brunch"})
+        self.assertEqual((self.store.edits(), self.titles()), ([], ["Tim's"]))
+
+    def test_a_claimed_edit_stays_with_its_account_when_the_identity_changes(self):
+        self.read(MARCH, event(), event("e2", title="Call"))
+        for number, event_id in ((1, "e1"), (2, "e2")):
+            self.update(operation(number), self.find(event_id), {"title": "Brunch"})
+        with SendLock(self.folder) as lock:
+            self.store.claim(operation(1), lock)
+            self.store.record_sent(operation(1), lock)
+            self.store.claim(operation(2), lock)
+            before = [self.entry(operation(number)) for number in (1, 2)]
+            self.store.apply_accounts([TIM])
+            self.assertEqual([self.entry(operation(number)) for number in (1, 2)], before)
+            self.store.finish(operation(1), lock, event(version="2", title="Brunch"))
+            # The second request has not left yet, and its account is gone.
+            self.assertIsNone(self.store.record_sent(operation(2), lock))
+        self.assertIsNone(self.entry(operation(1)))
+        self.assertIsNone(self.entry(operation(2))["sent"])
 
     def test_needs_send_survives_everything_but_send(self):
         self.read(MARCH, event())
@@ -275,7 +323,7 @@ class AccountTest(StoreCase):
         self.send(operation(2))
         self.settle("fail", operation(2), "refused", "No.")
         self.store.apply_accounts([])
-        self.add_account({**ANNA, "account_id": "account_9"})
+        self.add_account(ANNA_AGAIN)
         self.store.resolve(operation(1), "keep_mine", "2")
         self.update(operation(3), self.store.find(operation(2)), {"title": "Walk"})
         self.assertEqual([self.entry(operation(n))["state"] for n in (1, 2)], ["waiting", "waiting"])
@@ -289,14 +337,13 @@ class AccountTest(StoreCase):
         self.read(MARCH, event())
         self.update(operation(1), self.find(), {"title": "Brunch"})
         self.send()
-        again = {**ANNA, "account_id": "account_9"}
-        self.store.apply_accounts([again])
-        self.assertEqual((self.entry()["account_id"], self.entry()["state"]), ("account_1", "sending"))
+        self.store.apply_accounts([ANNA_AGAIN])
+        self.assertEqual((self.entry()["account_id"], self.entry()["state"]), (ANNA_ID, "sending"))
         with SendLock(self.folder) as lock:
             self.store.recover(lock)
-        self.store.apply_accounts([again])
+        self.store.apply_accounts([ANNA_AGAIN])
         entry = self.entry()
-        self.assertEqual((entry["account_id"], entry["needs_send"], entry["sent"]), ("account_9", 1, {"title": "Brunch"}))
+        self.assertEqual((entry["account_id"], entry["needs_send"], entry["sent"]), (AGAIN_ID, 1, {"title": "Brunch"}))
 
     def test_two_reads_of_the_accounts_do_not_overlap(self):
         def fetch():
@@ -309,12 +356,12 @@ class AccountTest(StoreCase):
     def test_switching_off_needs_the_send_lock(self):
         lock = SendLock(self.folder)
         with self.assertRaises(RuntimeError):
-            self.store.set_account_enabled("account_1", False, lock)
+            self.store.set_account_enabled(ANNA_ID, False, lock)
 
     def test_removed_calendar_keeps_its_edits(self):
         self.read(MARCH, event(), event("e2", title="Gone"))
         self.update(operation(1), self.find(), {"title": "Brunch"})
-        self.store.replace_calendars("account_1", [], self.store.account_revision("account_1"))
+        self.store.replace_calendars(ANNA_ID, [], self.store.account_revision(ANNA_ID))
         self.assertEqual(self.titles(), ["Brunch"])
         self.assertIsNone(self.shown()[0]["calendar_id"])
         self.assertEqual(self.entry()["calendar_name"], "Home")
@@ -334,17 +381,17 @@ class AccountTest(StoreCase):
         self.assertEqual(self.titles(), ["Brunch", "Call", "Mine", "Hike"])
         self.assertEqual(self.store.sendable(), [])
 
-        self.add_account({**ANNA, "account_id": "account_7", "identity": "tim@example.com"},
-                         {**ANNA, "account_id": "account_8", "provider": "ms_graph"})
-        self.assertEqual({self.entry(operation(n))["account_id"] for n in (1, 2, 3, 4)}, {"account_1"})
+        self.add_account({**ANNA, "goa_id": "account_7", "identity": "tim@example.com"},
+                         {**ANNA, "goa_id": "account_8", "provider": "ms_graph"})
+        self.assertEqual({self.entry(operation(n))["account_id"] for n in (1, 2, 3, 4)}, {ANNA_ID})
 
-        self.add_account({**ANNA, "account_id": "account_9"})
-        self.assertEqual({self.entry(operation(n))["account_id"] for n in (1, 2, 3, 4)}, {"account_9"})
+        self.add_account(ANNA_AGAIN)
+        self.assertEqual({self.entry(operation(n))["account_id"] for n in (1, 2, 3, 4)}, {AGAIN_ID})
         self.assertEqual([self.entry(operation(n))["state"] for n in (1, 2, 3, 4)], ["waiting", "waiting", "waiting", "conflict"])
         self.assertEqual([self.entry(operation(n))["needs_send"] for n in (1, 2, 3, 4)], [1, 1, 1, 1])
         self.assertIsNotNone(self.entry(operation(3))["sent"])
         self.assertEqual(self.store.sendable(), [])
-        home = model.key("account_9", "home")
+        home = model.key(AGAIN_ID, "home")
         self.read(MARCH, event(), calendar=home)
         self.assertEqual([(each["title"], each["calendar_id"]) for each in self.shown() if each["title"] in ("Lunch", "Brunch")],
                          [("Brunch", home)])
@@ -390,7 +437,7 @@ class ReadTest(StoreCase):
                 self.assertEqual(self.months(self.key()), [MARCH])
 
     def test_reading_one_calendar_leaves_the_others(self):
-        team = model.key("account_1", "team")
+        team = model.key(ANNA_ID, "team")
         self.read(MARCH, event())
         self.read(MARCH, event(title="Team lunch"), calendar=team)
         self.read(MARCH)
@@ -417,18 +464,18 @@ class ReadTest(StoreCase):
         self.assertEqual(self.store.edits(), [])
 
     def test_old_read_is_dropped_after_switching_off_and_on(self):
-        revision, listing = self.store.calendar_revision(HOME), self.store.account_revision("account_1")
+        revision, listing = self.store.calendar_revision(HOME), self.store.account_revision(ANNA_ID)
         with SendLock(self.folder) as lock:
-            self.store.set_account_enabled("account_1", False, lock)
-            self.store.set_account_enabled("account_1", True, lock)
+            self.store.set_account_enabled(ANNA_ID, False, lock)
+            self.store.set_account_enabled(ANNA_ID, True, lock)
         with self.assertRaises(Outdated):
             self.store.replace_months(HOME, [MARCH], [event()], revision)
         with self.assertRaises(Outdated):
-            self.store.replace_calendars("account_1", [], listing)
+            self.store.replace_calendars(ANNA_ID, [], listing)
 
     def test_old_read_is_dropped_after_the_calendar_or_account_came_back(self):
         revision = self.store.calendar_revision(HOME)
-        self.store.replace_calendars("account_1", [], self.store.account_revision("account_1"))
+        self.store.replace_calendars(ANNA_ID, [], self.store.account_revision(ANNA_ID))
         self.add_account(ANNA)
         with self.assertRaises(Outdated):
             self.store.replace_months(HOME, [MARCH], [event()], revision)
@@ -439,14 +486,14 @@ class ReadTest(StoreCase):
             self.store.replace_months(HOME, [MARCH], [event()], revision)
 
     def test_the_slower_of_two_overlapping_reads_is_dropped(self):
-        revision, listing = self.store.calendar_revision(HOME), self.store.account_revision("account_1")
+        revision, listing = self.store.calendar_revision(HOME), self.store.account_revision(ANNA_ID)
         self.store.replace_months(HOME, [MARCH], [event(version="2", title="New")], revision)
         with self.assertRaises(Outdated):
             self.store.replace_months(HOME, [MARCH], [event(title="Old")], revision)
         self.assertEqual(self.titles(), ["New"])
         self.add_account(ANNA)
         with self.assertRaises(Outdated):
-            self.store.replace_calendars("account_1", [], listing)
+            self.store.replace_calendars(ANNA_ID, [], listing)
         self.assertEqual(len(self.store.calendars()), 2)
 
     def test_one_read_of_several_months(self):
@@ -455,7 +502,7 @@ class ReadTest(StoreCase):
         self.assertNotIn(HOME, [calendar for calendar, _ in self.store.unread([MARCH, APRIL])])
 
     def test_stale_months_are_shown_but_not_complete(self):
-        self.store.set_calendar_visible(model.key("account_1", "team"), False)
+        self.store.set_calendar_visible(model.key(ANNA_ID, "team"), False)
         for month in (MARCH, APRIL):
             self.read(month, event(**self.ACROSS), *([event("e2")] if month == MARCH else []))
         complete = lambda first, end: self.store.range(first, end, ZONE)[1]["complete"]
@@ -469,7 +516,7 @@ class ReadTest(StoreCase):
     def test_coverage(self):
         coverage = lambda first, end: self.store.range(first, end, ZONE)[1]
         self.assertEqual(coverage("2026-03-01", "2026-04-01"), {"complete": False, "read_at": None})
-        for calendar, moment in ((HOME, "2026-03-09T08:00:00Z"), (model.key("account_1", "team"), "2026-03-09T07:00:00Z")):
+        for calendar, moment in ((HOME, "2026-03-09T08:00:00Z"), (model.key(ANNA_ID, "team"), "2026-03-09T07:00:00Z")):
             self.store.replace_months(calendar, [MARCH], [], self.store.calendar_revision(calendar), moment)
         self.assertEqual(coverage("2026-03-01", "2026-04-01"), {"complete": True, "read_at": "2026-03-09T07:00:00Z"})
         self.assertFalse(coverage("2026-03-31", "2026-04-02")["complete"])
@@ -478,8 +525,8 @@ class ReadTest(StoreCase):
 
     def test_hidden_and_read_only_calendars(self):
         self.read(MARCH, event())
-        self.store.replace_calendars("account_1", [{"provider_calendar_id": "home", "name": "Home", "writable": False, "main": True}],
-                                     self.store.account_revision("account_1"))
+        self.store.replace_calendars(ANNA_ID, [{"provider_calendar_id": "home", "name": "Home", "writable": False, "main": True}],
+                                     self.store.account_revision(ANNA_ID))
         self.assertEqual(self.find()["view_only"], "read_only_calendar")
         self.refused("view_only", self.update, operation(1), self.find(), {"title": "Brunch"})
         self.store.set_calendar_visible(HOME, False)
@@ -528,6 +575,18 @@ class OutboxTest(StoreCase):
             self.store.queue_create(operation(2), HOME, wanted())
             self.assertEqual(self.update(operation(1), opened, {"title": "Again"}), self.key())
         self.assertEqual([each["title"] for each in self.store.edits()], ["Hike"])
+
+    def test_a_new_series_cannot_move_past_its_last_day(self):
+        def move(day):
+            times = {"all_day": False, "starts": f"2026-03-{day}T09:00:00Z", "ends": f"2026-03-{day}T10:00:00Z"}
+            self.update(operation(day), self.store.find(operation(1)), times)
+        self.store.queue_create(operation(1), HOME, wanted(repeat={"every": "week", "until": "2026-03-12"}))
+        with self.assertRaises(model.Invalid) as caught:
+            move(13)
+        self.assertEqual(caught.exception.field, "repeat")
+        self.assertEqual(self.entry()["wanted"]["starts"], "2026-03-12T09:00:00Z")
+        move(11)
+        self.assertEqual(self.entry()["wanted"]["starts"], "2026-03-11T09:00:00Z")
 
     def confirmed(self, **more):
         """Create an event, keep the draft that an editor opened, and let the provider confirm it."""
@@ -889,21 +948,22 @@ class SeriesTest(StoreCase):
         with SendLock(self.folder) as lock:
             self.store.claim(operation(2), lock)
             self.store.record_sent(operation(2), lock)
-        newest = {**ANNA, "account_id": "account_10"}
+        newest = {**ANNA, "goa_id": "account_10"}
+        newest_id = account_id(newest)
         self.store.apply_accounts([newest])
         self.add_account(newest)
-        self.update(operation(3), {**self.series, "key": model.key("account_10", "home", "team"),
-                                   "calendar_id": model.key("account_10", "home")}, {"title": "All"}, "series")
+        self.update(operation(3), {**self.series, "key": model.key(newest_id, "home", "team"),
+                                   "calendar_id": model.key(newest_id, "home")}, {"title": "All"}, "series")
         with SendLock(self.folder) as lock:
             self.store.recover(lock)
         self.store.apply_accounts([newest])
         blocked = self.entry(operation(2))
-        self.assertEqual((blocked["account_id"], blocked["code"]), ("account_1", "series_busy"))
+        self.assertEqual((blocked["account_id"], blocked["code"]), (ANNA_ID, "series_busy"))
         self.assertEqual(self.store.sendable(), [operation(3)])
         self.store.discard(operation(3), self.lock())
         self.store.apply_accounts([newest])
         moved = self.entry(operation(2))
-        self.assertEqual((moved["account_id"], moved["code"], moved["needs_send"]), ("account_10", None, 1))
+        self.assertEqual((moved["account_id"], moved["code"], moved["needs_send"]), (newest_id, None, 1))
 
     def test_a_created_series_whose_date_already_has_an_edit_keeps_both(self):
         self.store.queue_create(operation(1), HOME, wanted(repeat={"every": "week", "until": None}))
