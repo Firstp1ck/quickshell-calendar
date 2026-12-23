@@ -42,6 +42,16 @@ class ReminderCase(OutsideCase):
         return [heading for heading, _ in self.desktop.shown]
 
 
+    def confirm(self, repeat):
+        """Send the new event of operation 1, and read the dates when it repeats."""
+        with Store(self.folder) as store, SendLock(self.folder) as lock:
+            store.claim(operation(1), lock)
+            store.record_sent(operation(1), lock)
+            store.finish(operation(1), lock, event("new", *NOON, "Hike", reminders=[10]))
+        if repeat:
+            self.seed(event("new_1", *NOON, "Hike", series_id="new", reminders=[10]))
+
+
 class DueTest(ReminderCase):
     def test_a_reminder_appears_once_when_it_is_due(self):
         self.seed(event("e1", *NOON, location="Café\nBern", reminders=[10]))
@@ -66,6 +76,15 @@ class DueTest(ReminderCase):
         self.seed(event("e1", *NOON, reminders=[-60]))
         self.assertEqual(self.at("2026-03-10T12:59"), [])
         self.assertEqual(self.at("2026-03-10T13:05"), ["Lunch"])
+
+    def test_the_latest_reminder_after_the_start_keeps_its_15_minutes(self):
+        for number, (moment, shown) in enumerate({"2026-03-12T11:59": 0, "2026-03-12T12:14": 1, "2026-03-12T12:15": 0}.items()):
+            with self.subTest(moment=moment):
+                self.seed(event(f"e{number}", *NOON, reminders=[-2880]))
+                self.assertEqual(len(self.at(moment)), shown)
+        # The start is three calendar days back here.
+        self.seed(event("late", "2026-03-10T22:50:00Z", "2026-03-10T23:50:00Z", reminders=[-2880]))
+        self.assertEqual(self.at("2026-03-13T00:04"), ["Lunch"])
 
     def test_all_day_counts_from_local_midnight_also_west_of_greenwich(self):
         for zone in (ZONE, "America/Los_Angeles"):
@@ -125,12 +144,7 @@ class EditTest(ReminderCase):
                 self.seed()
                 self.create(1, new_event(*NOON, reminders=[10], repeat=repeat))
                 self.assertEqual(self.at("2026-03-10T11:50"), ["Hike"])
-                with Store(self.folder) as store, SendLock(self.folder) as lock:
-                    store.claim(operation(1), lock)
-                    store.record_sent(operation(1), lock)
-                    store.finish(operation(1), lock, event("new", *NOON, "Hike", reminders=[10]))
-                if repeat:
-                    self.seed(event("new_1", *NOON, "Hike", series_id="new", reminders=[10]))
+                self.confirm(repeat)
                 self.assertEqual(self.at("2026-03-10T11:51"), [])
 
     def test_switched_off_in_the_settings(self):
@@ -148,7 +162,7 @@ class ClaimTest(ReminderCase):
                 "with Store(sys.argv[2]) as store:\n"
                 f"    event, = store.upcoming('2026-03-10', '2026-03-11', '{ZONE}')\n"
                 "    unclaimed = store.unclaimed(event, [10]); print('ready', flush=True); sys.stdin.readline()\n"
-                "    print(unclaimed, store.claim_reminders(event, [10], '2026-03-01'))\n")
+                f"    print(unclaimed, bool(store.claim_reminders(event, [10], '{ZONE}', '2026-03-01')))\n")
         processes = [subprocess.Popen([sys.executable, "-c", code, str(ROOT / "quickshell/calendar"), str(self.folder)],
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(2)]
         for process in processes:
@@ -156,7 +170,46 @@ class ClaimTest(ReminderCase):
             self.assertEqual(process.stdout.readline(), "ready\n")
         # Both saw the reminder as open before either claims it.
         answers = sorted(process.communicate("\n", timeout=20)[0] for process in processes)
-        self.assertEqual(answers, ["[10] [10]\n", "[10] []\n"])
+        self.assertEqual(answers, ["[10] False\n", "[10] True\n"])
+
+    def between(self, change):
+        """Let a change happen after the due events were read and before any is claimed."""
+        def markup():
+            change()
+            return False
+        self.desktop.markup = markup
+        self.addCleanup(self.desktop.__dict__.pop, "markup", None)
+
+    def test_a_change_after_the_scan_counts(self):
+        changes = {"deleted": (lambda: self.delete(1, "e1"), []), "hidden": (self.hide, []), "switched off": (self.switch_off, []),
+                   "moved": (lambda: self.update(1, "e1", start_time="14:00", end_time="15:00"), []),
+                   "gone": (self.seed, []), "other time": (lambda: self.seed(event("e1", *NOON, reminders=[5])), []),
+                   "renamed": (lambda: self.update(1, "e1", title="Dinner"), ["Dinner"])}
+        for name, (change, shown) in changes.items():
+            with self.subTest(name):
+                self.setUp()
+                self.seed(event("e1", *NOON, reminders=[10]))
+                self.between(change)
+                self.assertEqual(self.at("2026-03-10T11:50"), shown)
+
+    def test_a_new_event_sent_after_the_scan_is_claimed_once(self):
+        for repeat in (None, {"every": "week", "until": None}):
+            for first in ("other", "none"):
+                with self.subTest(repeat=repeat, first=first):
+                    self.setUp()
+                    self.seed()
+                    self.create(1, new_event(*NOON, reminders=[10], repeat=repeat))
+                    others = []
+
+                    def change():
+                        self.confirm(repeat)
+                        if first == "other":
+                            other = FakeDesktop()
+                            remind(self.folder, other, local("2026-03-10T11:50"), ZONE)
+                            others.extend(other.shown)
+                    self.between(change)
+                    self.assertEqual(len(self.at("2026-03-10T11:50")) + len(others), 1)
+                    self.assertEqual(len(others), first == "other")
 
     def test_old_claims_are_removed(self):
         self.seed(event("e1", *NOON, reminders=[10]), event("e2", "2026-03-20T11:00:00Z", "2026-03-20T12:00:00Z", reminders=[10]))
@@ -210,6 +263,20 @@ class RunTest(ReminderCase):
         _, log = self.rounds("2026-03-10T11:50:00", "2026-03-10T11:51:00", "2026-03-10T11:52:00", desktop=Desktop())
         self.assertEqual(log, "reminders not shown: notify-send failed\n")
         self.assertEqual(calls.read_text(), "x")
+
+    def test_a_failed_notification_does_not_stop_the_others(self):
+        self.seed(event("e1", "2026-03-10T10:59:30Z", NOON[1], "marker-title", reminders=[10]),
+                  event("e2", "2026-03-10T10:59:31Z", NOON[1], "Second", reminders=[10]))
+
+        class Failing(FakeDesktop):
+            def show(self, heading, body, markup):
+                super().show(heading, body, markup)
+                if len(self.shown) == 1:
+                    raise NotificationError("notify-send failed")
+        desktop = Failing()
+        _, log = self.rounds("2026-03-10T12:14:00", "2026-03-10T12:15:00", desktop=desktop)
+        self.assertEqual([heading for heading, _ in desktop.shown], ["marker-title", "Second"])
+        self.assertEqual(log, "reminders not shown: notify-send failed\n")
 
     def test_a_broken_database_is_logged_once_and_recovers(self):
         self.folder.mkdir(parents=True)

@@ -3,7 +3,7 @@
 `event` holds only what a provider confirmed. The outbox has no link to it, so
 refreshing or removing calendars cannot touch an unsent edit.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -244,7 +244,8 @@ class Store:
         self.db.execute("COMMIT")
 
     def _snapshot(self):
-        return self._write("BEGIN")
+        # Inside a change, reading already has one state of the database.
+        return nullcontext() if self.db.in_transaction else self._write("BEGIN")
 
     def _one(self, query, *values):
         row = self.db.execute(query, values).fetchone()
@@ -285,21 +286,38 @@ class Store:
 
     def unclaimed(self, event, minutes):
         """Those of the reminder times `minutes` that were not claimed yet for this start of the event."""
-        # A new event gets another key when it was sent, and a new series one key for each date.
-        series = self._series_key(event) if event["series_id"] else None
-        claimed = {row["minutes"] for row in self._all("""SELECT minutes FROM reminded WHERE starts = ?1
-            AND (event_key = ?2 OR event_key IN (SELECT id FROM operation WHERE target IN (?2, ?3)))""",
-                                                       event["starts"], event["key"], series)}
+        names = self._names(event)
+        claimed = {row["minutes"] for row in self._all("SELECT event_key, minutes FROM reminded WHERE starts = ?", event["starts"])
+                   if row["event_key"] in names}
         return [each for each in minutes if each not in claimed]
 
-    def claim_reminders(self, event, minutes, forget_before):
-        """Mark reminders as shown and return those nobody claimed before. Drop claims of starts before a day."""
+    def _names(self, event):
+        """Every key the event has or had: a new event gets another one when it was sent, a new series one per date."""
+        keys = {event["key"], self._follow(event["key"])}
+        if event["series_id"]:
+            keys.add(self._series_key(event))
+        marks = ", ".join("?" * len(keys))
+        return keys | {row["id"] for row in self._all(f"SELECT id FROM operation WHERE target IN ({marks})", *keys)}
+
+    def claim_reminders(self, event, minutes, zone, forget_before):
+        """Mark due reminders as shown. Return the event as it is now, or None when there is nothing to show.
+
+        `event` was read earlier, so whether it still takes place at this time is checked again here.
+        """
         with self._write():
-            claimed = self.unclaimed(event, minutes)
+            day = model.date.fromisoformat(model.local_times(event, zone)["start_date"])
+            names = self._names(event)
+            same = [each for each in self.upcoming(day.isoformat(), (day + model.DAY).isoformat(), zone)
+                    if each["starts"] == event["starts"] and names & self._names(each)]
+            if not same:
+                return None
+            # Two dates of one series can start together; then the key decides.
+            current = next((each for each in same if each["key"] == event["key"]), same[0])
+            claimed = self.unclaimed(current, [each for each in minutes if each in (current["reminders"] or ())])
             self.db.executemany("INSERT INTO reminded VALUES (?, ?, ?)",
-                                [(event["key"], event["starts"], each) for each in claimed])
+                                [(current["key"], current["starts"], each) for each in claimed])
             self.db.execute("DELETE FROM reminded WHERE starts < ?", (forget_before,))
-            return claimed
+            return current if claimed else None
 
     # Accounts and calendars
 
@@ -1064,13 +1082,15 @@ class Store:
 class ReadOnlyStore(Store):
     """A connection that never creates, migrates or changes the database."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, earlier=False):
+        """`earlier` also accepts a database that was not migrated yet, for edit_counts()."""
         self.folder = Path(folder)
         self.db = sqlite3.connect((self.folder / DATABASE).absolute().as_uri() + "?mode=ro", uri=True,
                                   timeout=READER_BUSY_SECONDS, isolation_level=None)
         try:
             self.db.row_factory = sqlite3.Row
-            if self.db.execute("PRAGMA user_version").fetchone()[0] != len(MIGRATIONS):
+            version = self.db.execute("PRAGMA user_version").fetchone()[0]
+            if version != len(MIGRATIONS) and not (earlier and 0 < version < len(MIGRATIONS)):
                 raise StoreError("The database belongs to another version of this app.")
         except BaseException:
             self.db.close()

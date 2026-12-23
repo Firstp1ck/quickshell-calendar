@@ -13,11 +13,8 @@ from hostenv import host_environment
 import model
 from store import DATABASE, Store, StoreError, data_folder
 
-# Google allows reminders up to four weeks before the start.
-DAYS_AHEAD = 29
-# Older starts are ignored, so their claims can be dropped a little later.
-DAYS_BACK = 2
-KEEP_DAYS = 4
+# The earliest and the latest reminder. Google allows four weeks before the start.
+BEFORE, AFTER = timedelta(days=28), timedelta(days=2)
 LATE = timedelta(minutes=15)
 SECONDS_PER_CALL = 10
 
@@ -70,12 +67,10 @@ def due(event, now, zone):
     """The reminder times, in minutes before the start, that have come and are not too late."""
     # Differences between moments in one zone ignore clock changes, so everything is counted in UTC.
     start, now = start_of(event, zone).astimezone(model.timezone.utc), now.astimezone(model.timezone.utc)
-    if start < now - timedelta(days=DAYS_BACK):
-        return []
     found = []
     # None is the calendar's default, which only the provider knows until the edit was sent.
     for minutes in event["reminders"] or ():
-        if not -DAYS_BACK * 1440 <= minutes <= DAYS_AHEAD * 1440:
+        if not -AFTER.total_seconds() <= minutes * 60 <= BEFORE.total_seconds():
             continue
         moment = start - timedelta(minutes=minutes)
         # A reminder after the start gets the same 15 minutes from its own time.
@@ -97,19 +92,23 @@ def remind(folder, desktop, now, zone):
     """Show what is due now. Several due times of one event make one notification."""
     if not (folder / DATABASE).exists() or not config.load()[0].reminders:
         return
-    today = now.date()
+    # One more day on each side covers clock changes.
+    first, end = (now - AFTER - LATE).date() - model.DAY, (now + BEFORE).date() + 2 * model.DAY
     with Store(folder) as store:
-        events = store.upcoming((today - DAYS_BACK * model.DAY).isoformat(),
-                                (today + DAYS_AHEAD * model.DAY).isoformat(), zone)
+        events = store.upcoming(first.isoformat(), end.isoformat(), zone)
         waiting = [(event, minutes) for event in events if (minutes := store.unclaimed(event, due(event, now, zone)))]
         if not waiting:
             return
         # Without a service nothing is claimed, so a reminder waits for a desktop that is still starting.
         markup = desktop.markup()
         for event, minutes in sorted(waiting, key=lambda each: start_of(each[0], zone)):
-            if store.claim_reminders(event, minutes, (today - KEEP_DAYS * model.DAY).isoformat()):
-                # A failure ends this round. This reminder is lost, the unclaimed ones follow in the next minute.
-                desktop.show(title(event), text(event, now, zone), markup)
+            current = store.claim_reminders(event, minutes, zone, (first - model.DAY).isoformat())
+            if current:
+                try:
+                    desktop.show(title(current), text(current, now, zone), markup)
+                except NotificationError as exc:
+                    # It may have been shown, so it is not tried again. The others still get their turn.
+                    print(f"reminders not shown: {exc}", file=sys.stderr, flush=True)
 
 
 def run(folder, desktop, now=local_now, sleep=time.sleep):
