@@ -18,7 +18,7 @@ from helper import event_reply
 from locks import SendLock
 import model
 from store import Store
-from sync import Sync, background_months
+from sync import Access, Sync, background_months
 from test_fake_provider import google, graph
 
 ZONE = "Europe/Zurich"
@@ -187,6 +187,14 @@ class AccessTest(SyncCase):
         self.sync.run()
         self.assertIsNone(self.account()["problem"])
         self.assertEqual(self.calls("EnsureCredentials"), 1)
+
+    def test_requests_that_share_a_refused_token_renew_it_once(self):
+        self.goa(account("account_1", token_after_ensure="marker-token-2"))
+        access = Access(self.sync.goa, "account_1")
+        refused = access.token()
+        access.renew(refused)
+        access.renew(refused)
+        self.assertEqual((access.token(), self.calls("EnsureCredentials")), ("marker-token-2", 1))
 
     def test_no_token(self):
         self.goa(account("account_1", token_error=True), account("account_2", "ms_graph", token_error=True, ensure_error=True,
