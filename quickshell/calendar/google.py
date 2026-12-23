@@ -1,10 +1,10 @@
 """Google Calendar v3, converted to the event shape of model.py."""
-from html import unescape
+from html import escape, unescape
 from html.parser import HTMLParser
 import re
 from urllib.parse import quote
 import model
-from transport import expected_answer, read_pages
+from transport import ProviderError, expected_answer, read_pages
 
 ADDRESS = "https://www.googleapis.com/calendar/v3"
 WRITER_ROLES = ("owner", "writer")
@@ -15,6 +15,8 @@ BLOCKS = ("div", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "tab
 
 
 class Google:
+    checks_before_delete = False
+
     def __init__(self, transport):
         self.transport = transport
 
@@ -36,10 +38,62 @@ class Google:
     def event(self, calendar_id, event_id):
         """One event, one date of a series, or a series itself. None means it was deleted."""
         with expected_answer():
-            item = self.transport.get(f"{_path(calendar_id)}/{quote(event_id, safe='')}")
+            item = self.transport.get(_event_path(calendar_id, event_id))
             return None if item.get("status") == "cancelled" else _event(item)
 
     series = event
+
+    def default_reminders(self, calendar_id):
+        """The minutes of the calendar's default popup reminders."""
+        with expected_answer():
+            return _popups(self._default_entries(calendar_id))
+
+    def check_access(self, calendar_id):
+        """Raise a ProviderError when the calendar cannot be read."""
+        self.transport.get(f"/calendars/{quote(calendar_id, safe='')}")
+
+    def created(self, calendar_id, create_id, _sent):
+        """The event made with this ID, or None when it never arrived. The code `deleted` means deleted since then."""
+        try:
+            found = self.event(calendar_id, create_id)
+        except ProviderError as error:
+            if error.status != 404:
+                raise
+            self.check_access(calendar_id)
+            return None
+        if found is None:
+            raise ProviderError("deleted")
+        return found
+
+    def create(self, calendar_id, create_id, wanted):
+        body = {"id": create_id, **_body(wanted)}
+        if wanted["repeat"]:
+            body["recurrence"] = [_rule(wanted)]
+        with expected_answer():
+            return _event(self.transport.write("POST", _path(calendar_id), body, {"sendUpdates": "none"}))
+
+    def update(self, calendar_id, event_id, version, wanted, guests, _series):
+        """Change the `wanted` fields of exactly this version. Guests are told, unless it is only the reminder."""
+        body = _body(wanted)
+        if wanted.get("reminders") is not None:
+            with expected_answer():
+                body["reminders"]["overrides"] += self._mail_reminders(calendar_id, event_id)
+        notify = guests and set(wanted) != {"reminders"}
+        with expected_answer():
+            return _event(self.transport.write("PATCH", _event_path(calendar_id, event_id), body, _notice(notify),
+                                               {"If-Match": version}))
+
+    def delete(self, calendar_id, event_id, version, guests):
+        self.transport.write("DELETE", _event_path(calendar_id, event_id), None, _notice(guests), {"If-Match": version})
+
+    def _mail_reminders(self, calendar_id, event_id):
+        """The event's e-mail reminders, which this app does not show and a new list would remove."""
+        own = self.transport.get(_event_path(calendar_id, event_id)).get("reminders") or {}
+        entries = self._default_entries(calendar_id) if own.get("useDefault") else own.get("overrides") or []
+        return [{"method": "email", "minutes": each["minutes"]} for each in entries if each["method"] == "email"]
+
+    def _default_entries(self, calendar_id):
+        return self.transport.get(f"/users/me/calendarList/{quote(calendar_id, safe='')}").get("defaultReminders") or []
 
     def _pages(self, kind, path, query, replies=None):
         """The items of every page. `replies` also gets the whole answers."""
@@ -56,6 +110,55 @@ class Google:
 
 def _path(calendar_id):
     return f"/calendars/{quote(calendar_id, safe='')}/events"
+
+
+def _event_path(calendar_id, event_id):
+    return f"{_path(calendar_id)}/{quote(event_id, safe='')}"
+
+
+def _notice(notify):
+    return {"sendUpdates": "all" if notify else "none"}
+
+
+def _body(wanted):
+    """The wanted fields in Google's form."""
+    body = {name: wanted[field] for field, name in (("title", "summary"), ("location", "location")) if field in wanted}
+    if "notes" in wanted:
+        body["description"] = _as_text(wanted["notes"])
+    if "starts" in wanted:
+        body.update(start=_side(wanted, "starts"), end=_side(wanted, "ends"))
+    if "reminders" in wanted:
+        minutes = wanted["reminders"]
+        # Google refuses default reminders together with a list.
+        body["reminders"] = {"useDefault": True, "overrides": None} if minutes is None \
+            else {"useDefault": False, "overrides": [{"method": "popup", "minutes": each} for each in minutes]}
+    return body
+
+
+def _side(wanted, name):
+    # Null removes what an event had before it became an all-day event or stopped being one.
+    if wanted["all_day"]:
+        return {"date": wanted[name], "dateTime": None, "timeZone": None}
+    wall = model.instant(wanted[name]).astimezone(model.zone_info(wanted["zone"]))
+    return {"date": None, "dateTime": wall.isoformat(), "timeZone": wanted["zone"]}
+
+
+def _rule(wanted):
+    """The repeat rule. A timed event needs its limit as the last instant of the last day, an all-day one as a date."""
+    rule = {"day": "DAILY", "week": "WEEKLY", "month": "MONTHLY", "year": "YEARLY"}[wanted["repeat"]["every"]]
+    until = wanted["repeat"]["until"]
+    if until is None:
+        return f"RRULE:FREQ={rule}"
+    if wanted["all_day"]:
+        return f"RRULE:FREQ={rule};UNTIL={until.replace('-', '')}"
+    following = (model.date.fromisoformat(until) + model.DAY).isoformat()
+    last = model.instant(model.day_start(following, wanted["zone"])) - model.timedelta(seconds=1)
+    return f"RRULE:FREQ={rule};UNTIL={last:%Y%m%dT%H%M%SZ}"
+
+
+def _as_text(notes):
+    """Google shows notes as HTML, so what looks like it has to be written in another way."""
+    return escape(notes, quote=False) if TAG.search(notes) or ENTITY.search(notes) else notes
 
 
 def _event(item, defaults=None):
@@ -80,7 +183,11 @@ def _reminders(item, defaults):
     """The minutes of popup reminders, or None when the event uses defaults that are not known here."""
     own = item.get("reminders") or {}
     entries = defaults if own.get("useDefault") else own.get("overrides") or []
-    return None if entries is None else [each["minutes"] for each in entries if each["method"] == "popup"]
+    return None if entries is None else _popups(entries)
+
+
+def _popups(entries):
+    return sorted({each["minutes"] for each in entries if each["method"] == "popup"})
 
 
 def _view_only(item, own):

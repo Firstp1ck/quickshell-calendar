@@ -159,5 +159,94 @@ class GoogleTest(unittest.TestCase):
         self.assertEqual(str(caught.exception), "provider_error 200")
 
 
+class WriteTest(unittest.TestCase):
+    """The requests that change something, and what the provider made of them."""
+
+    ZONE = "Europe/Zurich"
+
+    def setUp(self):
+        self.fake = self.enterContext(FakeProvider())
+        self.fake.add_calendar("google", "home/1", "Home", main=True)
+        self.client = Google(Transport(self.fake.google, Access("marker-token-1")))
+
+    @staticmethod
+    def wanted(**changes):
+        return {"title": "Hike", "location": "Rigi", "notes": "Bring water", "all_day": False, "starts": "2026-03-10T11:00:00Z",
+                "ends": "2026-03-10T12:00:00Z", "zone": "Europe/Zurich", "repeat": None, "reminders": None, **changes}
+
+    def change(self, event_id, guests=0, **wanted):
+        """Send a change of the current version. Return the event and the body."""
+        version = self.client.event("home/1", event_id)["version"]
+        event = self.client.update("home/1", event_id, version, wanted, guests, False)
+        return event, self.fake.writes[-1]["body"]
+
+    def test_create(self):
+        event = self.client.create("home/1", "a" * 32, self.wanted())
+        write, = self.fake.writes
+        self.assertEqual((write["method"], write["path"], write["query"]), ("POST", "/calendar/v3/calendars/home/1/events", {"sendUpdates": "none"}))
+        self.assertEqual(write["body"], {
+            "id": "a" * 32, "summary": "Hike", "location": "Rigi", "description": "Bring water",
+            "start": {"date": None, "dateTime": "2026-03-10T12:00:00+01:00", "timeZone": self.ZONE},
+            "end": {"date": None, "dateTime": "2026-03-10T13:00:00+01:00", "timeZone": self.ZONE},
+            "reminders": {"useDefault": True, "overrides": None}})
+        self.assertEqual((event["provider_event_id"], event["starts"], event["zone"]), ("a" * 32, "2026-03-10T11:00:00Z", self.ZONE))
+
+    def test_repeat_rules_end_with_the_last_day(self):
+        allday = {"all_day": True, "starts": "2026-03-10", "ends": "2026-03-11", "zone": None}
+        for more, repeat, rule in (
+                ({}, {"every": "day", "until": None}, "RRULE:FREQ=DAILY"),
+                # Summer time has begun by then, so the day ends two hours before midnight in UTC.
+                ({}, {"every": "week", "until": "2026-04-07"}, "RRULE:FREQ=WEEKLY;UNTIL=20260407T215959Z"),
+                ({}, {"every": "month", "until": "2026-12-10"}, "RRULE:FREQ=MONTHLY;UNTIL=20261210T225959Z"),
+                (allday, {"every": "year", "until": "2030-03-10"}, "RRULE:FREQ=YEARLY;UNTIL=20300310")):
+            with self.subTest(rule=rule):
+                self.client.create("home/1", f"{len(self.fake.writes):032x}", self.wanted(repeat=repeat, **more))
+                self.assertEqual(self.fake.writes[-1]["body"]["recurrence"], [rule])
+
+    def test_both_instants_of_the_hour_that_repeats(self):
+        for number, starts in enumerate(("2026-10-25T00:30:00Z", "2026-10-25T01:30:00Z")):
+            event = self.client.create("home/1", f"{number:032x}", self.wanted(starts=starts, ends="2026-10-25T03:00:00Z"))
+            self.assertEqual(event["starts"], starts)
+
+    def test_between_timed_and_all_day(self):
+        event_id = self.fake.add_event("google", "home/1", google("Lunch"))
+        event, _ = self.change(event_id, all_day=True, starts="2026-03-10", ends="2026-03-12", zone=None)
+        self.assertEqual((event["all_day"], event["starts"], event["ends"]), (True, "2026-03-10", "2026-03-12"))
+        event, _ = self.change(event_id, all_day=False, starts="2026-03-10T11:00:00Z", ends="2026-03-10T12:00:00Z", zone=self.ZONE)
+        self.assertEqual((event["all_day"], event["starts"]), (False, "2026-03-10T11:00:00Z"))
+
+    def test_notes_come_back_as_they_were_typed(self):
+        event_id = self.fake.add_event("google", "home/1", google("Lunch"))
+        for notes in ("Cake\n\nCoffee", "3 < 4 & 5 > 2", "<b>not bold</b>", "Tom &amp; Tim", "a <b", ""):
+            with self.subTest(notes=notes):
+                self.assertEqual(self.change(event_id, notes=notes)[0]["notes"], notes)
+
+    def test_version_and_guests(self):
+        event_id = self.fake.add_event("google", "home/1", google("Lunch", attendees=[SOMEONE]))
+        with self.assertRaises(ProviderError) as caught:
+            self.client.update("home/1", event_id, '"0"', {"title": "Brunch"}, 1, False)
+        self.assertEqual((caught.exception.code, caught.exception.status), ("refused", 412))
+        with self.assertRaises(ProviderError):
+            self.client.delete("home/1", event_id, '"0"', 1)
+        for wanted, expected in (({"title": "Brunch"}, "all"), ({"reminders": [5]}, "none"), ({"title": "Tea", "reminders": [6]}, "all")):
+            self.change(event_id, guests=1, **wanted)
+            self.assertEqual(self.fake.writes[-1]["query"], {"sendUpdates": expected})
+        self.client.delete("home/1", event_id, self.client.event("home/1", event_id)["version"], 1)
+        self.assertEqual((self.fake.writes[-1]["query"], self.client.event("home/1", event_id)), ({"sendUpdates": "all"}, None))
+
+    def test_what_became_of_a_create(self):
+        self.assertIsNone(self.client.created("home/1", "a" * 32, self.wanted()))
+        self.client.create("home/1", "a" * 32, self.wanted())
+        self.assertEqual(self.client.created("home/1", "a" * 32, self.wanted())["title"], "Hike")
+        self.fake.change_event("google", "home/1", "a" * 32, None)
+        with self.assertRaises(ProviderError) as caught:
+            self.client.created("home/1", "a" * 32, self.wanted())
+        self.assertEqual(caught.exception.code, "deleted")
+        self.fake.remove_calendar("google", "home/1")
+        with self.assertRaises(ProviderError) as caught:
+            self.client.created("home/1", "b" * 32, self.wanted())
+        self.assertEqual(caught.exception.code, "no_access")
+
+
 if __name__ == "__main__":
     unittest.main()
