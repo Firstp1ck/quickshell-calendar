@@ -1,0 +1,47 @@
+{
+  "wave": "1",
+  "request": {"id": 3, "request": "calendars"},
+  "reply": {
+    "reply": 3,
+    "ok": true,
+    "default_calendar": "32d36dd55e2e80f4b738e2be",
+    "calendars": [
+      {
+        "calendar": "32d36dd55e2e80f4b738e2be",
+        "account": "account_1700000002_0",
+        "name": "Office",
+        "color": "#0277bd",
+        "writable": true,
+        "visible": true,
+        "read_at": "2026-03-09T08:30"
+      },
+      {
+        "calendar": "c9cacbc13649fe73cc941c0f",
+        "account": "account_1700000001_0",
+        "name": "Home",
+        "color": "#0b8043",
+        "writable": true,
+        "visible": true,
+        "read_at": "2026-03-09T08:30"
+      },
+      {
+        "calendar": "c9724cd2bf4ed095d90c9beb",
+        "account": "account_1700000001_0",
+        "name": "Family",
+        "color": "#0b8043",
+        "writable": true,
+        "visible": true,
+        "read_at": "2026-03-09T08:30"
+      },
+      {
+        "calendar": "d4f92950b02ad2234a908489",
+        "account": "account_1700000003_0",
+        "name": "Matches",
+        "color": "#ad1457",
+        "writable": false,
+        "visible": true,
+        "read_at": "2026-03-09T08:30"
+      }
+    ]
+  }
+}

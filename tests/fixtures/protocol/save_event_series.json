@@ -1,0 +1,50 @@
+{
+  "wave": "3",
+  "request": {
+    "id": 18,
+    "request": "save_event",
+    "operation_id": "dddddddddddddddddddddddddddddddd",
+    "key": "cd6b901ee47c5881ab3f96a1",
+    "scope": "series",
+    "calendar": null,
+    "fields": {
+      "title": "Team meeting",
+      "location": "Online",
+      "notes": "Join online: room 4",
+      "all_day": false,
+      "start_date": "2026-01-05",
+      "start_time": "09:30",
+      "end_date": "2026-01-05",
+      "end_time": "10:15",
+      "repeat": null
+    },
+    "seen": {
+      "key": "cd6b901ee47c5881ab3f96a1",
+      "calendar": "32d36dd55e2e80f4b738e2be",
+      "account": "account_1700000002_0",
+      "color": "#0277bd",
+      "version": "\"team-7\"",
+      "title": "Team meeting",
+      "location": "Online",
+      "notes": "Join online: room 4",
+      "all_day": false,
+      "start_date": "2026-01-05",
+      "start_time": "09:00",
+      "end_date": "2026-01-05",
+      "end_time": "09:45",
+      "repeat": null,
+      "series": true,
+      "notes_formatted": false,
+      "guests": 6,
+      "organizer": null,
+      "link": true,
+      "view_only": null,
+      "notes_view_only": {
+        "code": "online_meeting",
+        "message": "The notes hold the online meeting details and can only be changed in the browser."
+      },
+      "edit": null
+    }
+  },
+  "reply": {"reply": 18, "ok": true, "key": "cd6b901ee47c5881ab3f96a1"}
+}

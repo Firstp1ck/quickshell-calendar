@@ -1,0 +1,15 @@
+{
+  "wave": "1",
+  "request": {
+    "id": 9,
+    "request": "save_settings",
+    "settings": {"default_calendar": null, "first_weekday": "monday", "background_sync": true},
+    "revision": "e3b0c44298fc1c14"
+  },
+  "reply": {
+    "reply": 9,
+    "ok": false,
+    "code": "settings_changed",
+    "message": "The settings file changed. Check the current settings and save again."
+  }
+}

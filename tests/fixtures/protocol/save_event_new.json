@@ -1,0 +1,24 @@
+{
+  "wave": "3",
+  "request": {
+    "id": 14,
+    "request": "save_event",
+    "operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "key": null,
+    "scope": "event",
+    "calendar": "c9cacbc13649fe73cc941c0f",
+    "fields": {
+      "title": "Hike",
+      "location": "Rigi",
+      "notes": "",
+      "all_day": true,
+      "start_date": "2026-03-28",
+      "start_time": null,
+      "end_date": "2026-03-28",
+      "end_time": null,
+      "repeat": {"every": "year", "until": null}
+    },
+    "seen": null
+  },
+  "reply": {"reply": 14, "ok": true, "key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+}

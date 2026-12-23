@@ -1,0 +1,10 @@
+{
+  "wave": "4",
+  "request": {"id": 25, "request": "open_accounts"},
+  "reply": {
+    "reply": 25,
+    "ok": false,
+    "code": "missing_program",
+    "message": "Install gnome-online-accounts-gtk to add accounts."
+  }
+}

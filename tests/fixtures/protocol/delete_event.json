@@ -1,0 +1,35 @@
+{
+  "wave": "3",
+  "request": {
+    "id": 19,
+    "request": "delete_event",
+    "operation_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "key": "e9f823c101f0ae4ac06be7be",
+    "scope": "event",
+    "seen": {
+      "key": "e9f823c101f0ae4ac06be7be",
+      "calendar": "c9cacbc13649fe73cc941c0f",
+      "account": "account_1700000001_0",
+      "color": "#0b8043",
+      "version": "\"parcel-1\"",
+      "title": "Pick up parcel",
+      "location": "",
+      "notes": "",
+      "all_day": false,
+      "start_date": "2026-03-20",
+      "start_time": "10:00",
+      "end_date": "2026-03-20",
+      "end_time": "10:30",
+      "repeat": null,
+      "series": false,
+      "notes_formatted": false,
+      "guests": 0,
+      "organizer": null,
+      "link": true,
+      "view_only": null,
+      "notes_view_only": null,
+      "edit": null
+    }
+  },
+  "reply": {"reply": 19, "ok": true, "key": "e9f823c101f0ae4ac06be7be"}
+}

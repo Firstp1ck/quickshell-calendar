@@ -1,0 +1,4 @@
+{
+  "wave": "1",
+  "reply": {"reply": null, "ok": false, "code": "bad_request", "message": "The request is not valid JSON."}
+}

@@ -1,0 +1,224 @@
+# Helper protocol
+
+The window talks to `helper.py` over its standard input and output. Each message is one JSON object on one line, in UTF-8. The files in `tests/fixtures/protocol/` hold one example per message and are loaded by the Python and the QML tests. A file has `wave` (the wave that implements the message), and either `request` and `reply`, or `push`. `range.json`, `accounts.json` and `calendars.json` are exactly what the helper answers for `tests/sample_month.py`.
+
+- A **request** has `id`, a whole number the window chooses, and `request`, its name. The other fields are listed below. All listed fields are required; "or null" means the field is present and null.
+- Each request gets exactly one **reply** with `reply` (the `id`) and `ok`. Replies can arrive in another order than the requests. Send a request that depends on another one after that one's reply.
+- A **push** has `event` and no `reply`. It can arrive at any time, also between a request and its reply.
+- A line that is not a valid request gets a reply too. `reply` is null when no usable `id` was found.
+
+## Values
+
+| Value | Form |
+| --- | --- |
+| Date | `"2026-03-10"` |
+| Time | `"09:30"`, 24 hours |
+| Local moment | `"2026-03-09T08:30"`, already in the local zone, without an offset |
+| `key` of an event, `calendar`, `account` | Opaque text. Compare it, but do not take it apart. |
+| `operation_id` | 32 characters from `0-9a-f`, a UUID without dashes, made by the window |
+| `color` | `"#0b8043"`, the color of the account. White text is readable on it. |
+
+The helper converts every zone. Dates and times in all messages are local wall time.
+
+## Errors
+
+A failed request answers `{"reply", "ok": false, "code", "message"}`. `message` is a sentence that can be shown to the user. Only `invalid` has one more field, `field`: the name of the editor field, or null.
+
+| Code | Meaning | Wave |
+| --- | --- | --- |
+| `bad_request` | Not JSON, or a field is missing or has the wrong type | 1 |
+| `unknown_request` | The helper does not know this `request` | 1 |
+| `invalid` | A date, time or text cannot be used; see `field` | 1 |
+| `not_found` | The event, calendar, account or conflict no longer exists | 1 |
+| `busy` | An edit is being sent; try again in a moment | 1 |
+| `settings_changed` | The settings file changed since it was read; ask for `settings` again | 1 |
+| `database` | The database cannot be used, for example because a newer version wrote it | 1 |
+| `internal` | An unexpected error | 1 |
+| `bad_link` | The event has no link that may be opened | 2a |
+| `view_only` | The event, its notes or its calendar cannot be changed | 3 |
+| `account_inactive` | The account of the calendar is switched off | 3 |
+| `conflict_open` | The user has to choose a version of this event first | 3 |
+| `pending_delete` | The event is waiting to be deleted; discard that first | 3 |
+| `series_busy` | Another edit of the same series is still open | 3 |
+| `series_view_only` | This series cannot be edited as a whole | 3 |
+| `repeat_fixed` | The repeat rule of an existing event cannot be changed | 3 |
+| `offline` | Loading a series needs a connection | 3 |
+| `changed_again` | The event changed after the shown version; the event in the next range reply has the new one | 3 |
+| `missing_program` | A program is not installed; `message` names the package | 2a (`open_link`), 4 (`open_accounts`) |
+
+## Event
+
+`range` replies, `accounts` replies and `load_series` use the same object. Every field is always present.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `key` | text | Identifies the event in requests. A new event's key is its operation ID. After it was sent the event has another key, and requests accept both. |
+| `calendar` | text or null | Null when the calendar or its account was removed and only the edit is left |
+| `account` | text | The account the event belongs to |
+| `color` | text | The account's color |
+| `version` | text | Opaque. Send it back inside `seen`. Empty for a new event that was not sent yet. |
+| `title`, `location`, `notes` | text | Plain text from a remote source, possibly empty. Never render it as rich text. |
+| `all_day` | true or false | |
+| `start_date` | date | First day |
+| `start_time` | time or null | Null exactly when `all_day` is true |
+| `end_date` | date | All-day: the last day, inclusive. Timed: the day of the end. |
+| `end_time` | time or null | Null exactly when `all_day` is true. `"00:00"` means the event ends when `end_date` begins, so it is not drawn on that day. |
+| `repeat` | object or null | `{"every": "day" / "week" / "month" / "year", "until": date or null}`. `until` is the last day, inclusive. Only for a new repeating event that was not sent yet, which is shown on its first date only. |
+| `series` | true or false | The event is one date of a series, or a new repeating event |
+| `notes_formatted` | true or false | The provider's notes contain formatting, which saving changed notes removes |
+| `guests` | number | Number of invited people. If it is above 0 on an editable event, they are notified of a save or delete. |
+| `organizer` | text or null | Name of the organizer when that is someone else |
+| `link` | true or false | Whether `open_link` can open the event in the browser |
+| `view_only` | object or null | `{"code", "message"}` when the event cannot be changed or deleted |
+| `notes_view_only` | object or null | The same for the notes alone |
+| `edit` | object or null | The open edit; see below. Null means everything shown is confirmed by the provider. |
+
+Reasons for `view_only`: `read_only_calendar`, `other_organizer`, `special_type`, `locked`. The reason for `notes_view_only` is `online_meeting`.
+
+An event with an end earlier than its start on the same day is possible on the night clocks go back. `layout.js` handles it.
+
+### Open edits
+
+An event with an edit already shows the wanted values. A whole-series edit appears on every date of that series, with the same `operation_id`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `operation_id` | text | Identifies the edit in `resolve_conflict`, `discard_edit` and `send_edits` |
+| `operation` | text | `create`, `update` or `delete`. A `delete` is still shown until the provider confirms it. |
+| `scope` | text | `event` or `series` |
+| `state` | text | `waiting`, `sending`, `held`, `failed` or `conflict` |
+| `code`, `message` | text or null | Why the edit is `failed`, or why it is still `waiting`. Both null or both set. |
+| `changed` | list | For an update: which of `title`, `location`, `notes`, `times` the user changed. Otherwise empty. |
+| `choices` | list | Only for `conflict`: which `choice` values `resolve_conflict` accepts. Every edit can also be discarded. |
+| `theirs` | object or null | Only for `conflict`: the version found at the provider, with `version`, `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`. Null in a conflict means the event was deleted elsewhere. |
+| `calendar_name`, `account_label` | text | Names to show even after the calendar or account was removed |
+
+- `waiting` is sent on its own when the account is active and online.
+- `held` belongs to an account that was removed and added again. It is sent only after `send_edits`.
+- `failed` was refused, or its result is unclear. It is sent again only after `send_edits` or another save.
+- `conflict` needs `resolve_conflict` or `discard_edit`. `choices` is `["keep_mine", "keep_theirs"]` for an update, `["delete_anyway", "keep_theirs"]` for a delete, `["create_again"]` when an event was deleted elsewhere, and empty when a whole series was.
+
+Edit codes: `refused`, `no_access`, `unclear`, `offline`, `provider_error`.
+
+## Requests
+
+### `hello` (wave 1)
+
+No fields. Reply: `version`, `zone` (the local zone name, for display), and the fields of `settings`.
+
+### `settings` (wave 1)
+
+No fields. Reply:
+
+- `settings`: `default_calendar` (text or null), `first_weekday` (`"monday"` or `"sunday"`), `background_sync` (true or false).
+- `revision`: opaque text for `save_settings`.
+- `problem`: null, or `{"code": "settings_broken", "message"}` when the file cannot be used. `settings` then holds the defaults, and saving replaces the file.
+
+### `save_settings` (wave 1)
+
+Fields: `settings`, complete as above, and `revision` from the last reply. Reply: the same fields as `settings`, with the new `revision`. Fails with `settings_changed` when the file changed.
+
+### `accounts` (wave 1)
+
+No fields. Asks GNOME Online Accounts and stores the answer. Send the next one only after the reply. Reply:
+
+- `goa_problem`: null, or `{"code", "message"}` with the code `goa_unavailable`. The accounts are then the ones known before.
+- `accounts`: a list of
+  - `account`, `label`, `color`
+  - `provider`: `google` or `ms_graph`
+  - `state`: `active`, `off` (switched off here), `off_in_goa` (calendar switched off in GNOME Online Accounts) or `removed`. A removed account is listed only while it has open edits.
+  - `attention`: true when the account needs a new sign-in
+  - `synced_at`: local moment of the last complete sync, or null
+  - `problem`: null, or `{"code", "message"}` from the last sync with one of the codes `sign_in_needed`, `offline`, `no_access`, `provider_error`, `incomplete`
+  - `edits`: every open edit of this account as a complete event with `edit` set, oldest first, whatever its date. Events of hidden calendars are included.
+
+### `calendars` (wave 1)
+
+No fields. Reply:
+
+- `default_calendar`: the calendar for new events, or null when none is writable. It is the one from the settings while that is usable, otherwise a main calendar.
+- `calendars`: a list of `calendar`, `account`, `name`, `color` (the account's), `writable`, `visible`, and `read_at` (local moment of the last read, or null). Calendars of switched-off accounts are listed, those of removed accounts are not.
+
+### `range` (wave 1)
+
+Fields: `start` and `end`, dates with `end` exclusive and at most 370 days apart, and `generation`, a whole number that the reply repeats. Drop a reply whose `generation` is not the latest. Reply:
+
+- `generation`, `start`, `end`
+- `coverage`: `complete` is false when a shown calendar was never read for some of these days. `loading` is true when the helper started reading them; `changed` follows. It is always false until wave 2a. `read_at` is the local moment of the oldest read, or null.
+- `events`: every event that touches one of the days, once, however many days it spans. Its dates can lie outside the range. The order is by `start_date`, all-day events first, then `start_time`, then longer events first.
+
+Events of hidden calendars are left out.
+
+### `set_calendar_visible` (wave 1)
+
+Fields: `calendar`, `visible`. The reply has no more fields.
+
+### `set_account_enabled` (wave 1)
+
+Fields: `account`, `enabled`. Switching off removes the stored events and keeps open edits. Waits for a running send and fails with `busy` after 15 seconds. The reply has no more fields.
+
+### `sync` (wave 2a)
+
+No fields. Starts sending waiting edits (from wave 3 on) and reading. Reply: `started`, false when another read is already running. Progress arrives as `status` and `changed`.
+
+### `open_link` (wave 2a)
+
+Field: `key`. Opens the event in the browser. The reply has no more fields.
+
+### `save_event` (wave 3)
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `operation_id` | text | Made when the editor opens. Repeat the same one when a reply was lost; the edit is stored once. |
+| `key` | text or null | Null for a new event |
+| `scope` | text | `event`, or `series` after `load_series` |
+| `calendar` | text or null | For a new event: its calendar. Otherwise null. |
+| `fields` | object | The editor's content: `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`, `repeat`, all in the form used by the event object |
+| `seen` | object or null | The complete event object the editor was opened with, unchanged. Null for a new event. The helper compares `fields` with it, so an edit never undoes a change that arrived while the editor was open. |
+
+Reply: `key`. The edit is stored when the reply arrives; sending follows. With `scope` `series`, `start_date`, `end_date`, `all_day` and `repeat` must stay as they were.
+
+`not_found` means the event was deleted elsewhere while the editor was open. The draft can be saved as a new event with `key` null and a new `operation_id`.
+
+### `delete_event` (wave 3)
+
+Fields: `operation_id`, `key`, `scope` and `seen` as above. Reply: `key`. A new event that was never sent is gone at once.
+
+### `load_series` (wave 3)
+
+Field: `key` of one date of the series. Reads the series from the provider. Reply: `series`, an event object with the series' own `key`, `version`, first date and times, `repeat` null and `edit` null. Use it for the editor and as `seen`.
+
+### `resolve_conflict` (wave 3)
+
+Fields: `operation_id`, `choice`, `shown_version` (`theirs.version`, or null when `theirs` was null), and `new_operation_id`, a new operation ID for `create_again`, otherwise null. The reply has no more fields.
+
+### `discard_edit` (wave 3)
+
+Field: `operation_id`. The event returns to what the provider has. Fails with `busy` while an edit is being sent. The reply has no more fields.
+
+### `send_edits` (wave 3)
+
+Field: `operation_ids`, a list of held or failed edits to send now. An empty list only sends what is waiting. The reply arrives before the result. The reply has no more fields.
+
+### `open_accounts` (wave 4)
+
+No fields. Opens the window of GNOME Online Accounts. The reply has no more fields.
+
+## Pushes
+
+### `changed` (wave 1)
+
+`what`: a list with one or more of `events`, `calendars`, `accounts`, `settings`. Ask again for what is on screen: `range` for `events`, and the request of the same name for the others. The helper also pushes it for changes the window asked for itself, before that request's reply. From wave 2a on it also reports changes made by the background sync.
+
+### `status` (wave 2a)
+
+Sent after `hello` and whenever a value changes.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `syncing` | true or false | Reading or sending right now |
+| `offline` | true or false | The last attempt found no connection |
+| `synced_at` | local moment or null | End of the last complete sync |
+| `waiting` | number | Edits in the states `waiting` and `sending` |
+| `held`, `failed`, `conflicts` | number | Edits in these states |
+| `sign_in` | list | The `account` of each active account that needs a new sign-in |

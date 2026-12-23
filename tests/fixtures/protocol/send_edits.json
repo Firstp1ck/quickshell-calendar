@@ -1,0 +1,5 @@
+{
+  "wave": "3",
+  "request": {"id": 23, "request": "send_edits", "operation_ids": ["77777777777777777777777777777777"]},
+  "reply": {"reply": 23, "ok": true}
+}

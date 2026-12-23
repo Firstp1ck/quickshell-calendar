@@ -1,0 +1,235 @@
+"""The window's backend: one JSON request per line on stdin, replies and pushes on stdout.
+
+docs/protocol.md describes every message.
+"""
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import sys
+import threading
+import config
+from goa import Goa, GoaError
+from locks import Busy, SendLock
+import model
+from store import Refused, Store, StoreError, choices, data_folder
+from version import __version__
+
+WORKERS = 4
+MAX_LINE = 1_000_000
+MAX_RANGE_DAYS = 370
+SEND_LOCK_SECONDS = 15
+
+PROBLEMS = {
+    "sign_in_needed": "This account needs a new sign-in.",
+    "offline": "No connection.",
+    "no_access": "The provider refused access.",
+    "provider_error": "The provider had a problem.",
+    "incomplete": "Not every event could be read.",
+}
+
+
+class RequestError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def event_reply(event, zone):
+    """One event as the window gets it."""
+    entry = event["entry"]
+    return {
+        "key": event["key"], "calendar": event["calendar_id"], "account": event["account_id"], "color": event["color"],
+        "version": event["version"], **_fields(event, zone), "repeat": event["repeat"],
+        "series": bool(event["series_id"] or event["repeat"]), "notes_formatted": event["notes_formatted"],
+        "guests": event["guests"], "organizer": event["organizer"], "link": event["link"] is not None,
+        "view_only": _reason(event["view_only"]), "notes_view_only": _reason(event["notes_view_only"]),
+        "edit": entry and _edit_reply(entry, zone),
+    }
+
+
+def _fields(event, zone):
+    return {**{name: event[name] for name in model.TEXTS}, **model.local_times(event, zone)}
+
+
+def _reason(code):
+    return code and {"code": code, "message": model.VIEW_ONLY[code]}
+
+
+def _edit_reply(entry, zone):
+    wanted, theirs = entry["wanted"] or {}, entry["theirs"]
+    deleting = entry["operation"] == "delete" or entry["then_delete"]
+    changed = [name for name in (*model.TEXTS, "repeat") if name in wanted] + ["times"] * ("starts" in wanted)
+    return {
+        "operation_id": entry["operation_id"], "operation": "delete" if deleting else entry["operation"],
+        "scope": entry["scope"], "state": entry["state"], "code": entry["code"], "message": entry["message"],
+        "changed": changed if entry["operation"] == "update" and not deleting else [],
+        "choices": choices(entry), "theirs": theirs and {"version": theirs["version"], **_fields(theirs, zone)},
+        "calendar_name": entry["calendar_name"], "account_label": entry["account_label"],
+    }
+
+
+def event_order(event):
+    """All-day events first on each day, then by time; longer events first."""
+    return (event["start_date"], not event["all_day"], event["start_time"] or "",
+            -model.date.fromisoformat(event["end_date"]).toordinal(), event["title"], event["key"])
+
+
+class Helper:
+    def __init__(self, folder, goa, output):
+        self.folder = folder
+        self.goa = goa
+        self.output = output
+        self.output_lock = threading.Lock()
+        self.requests = {
+            "hello": self.hello, "accounts": self.accounts, "calendars": self.calendars, "range": self.range,
+            "set_calendar_visible": self.set_calendar_visible, "set_account_enabled": self.set_account_enabled,
+            "settings": self.settings, "save_settings": self.save_settings,
+        }
+
+    def emit(self, message):
+        line = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace") + b"\n"
+        with self.output_lock:
+            try:
+                self.output.write(line)
+                self.output.flush()
+            except BrokenPipeError:
+                # The window is gone; the closed stdin ends the loop.
+                os.dup2(os.open(os.devnull, os.O_WRONLY), self.output.fileno())
+
+    def changed(self, *what):
+        self.emit({"event": "changed", "what": list(what)})
+
+    def answer(self, line):
+        """Answer one line. Whatever it holds, exactly one reply leaves."""
+        request_id = None
+        try:
+            try:
+                request = json.loads(line)
+            except (ValueError, RecursionError):
+                raise RequestError("bad_request", "The request is not valid JSON.") from None
+            if not isinstance(request, dict) or type(request.get("id")) is not int:
+                raise RequestError("bad_request", "A request needs a whole number as id.")
+            request_id = request["id"]
+            name = request.get("request")
+            if not isinstance(name, str) or name not in self.requests:
+                raise RequestError("unknown_request", "This request is not known.")
+            reply = {"ok": True, **self.requests[name](request)}
+        except model.Invalid as exc:
+            reply = {"ok": False, "code": "invalid", "message": str(exc), "field": exc.field}
+        except (RequestError, Refused) as exc:
+            reply = {"ok": False, "code": exc.code, "message": str(exc)}
+        except config.ConfigChanged as exc:
+            reply = {"ok": False, "code": "settings_changed", "message": str(exc)}
+        except config.ConfigError as exc:
+            reply = {"ok": False, "code": "bad_request", "message": str(exc)}
+        except Busy:
+            reply = {"ok": False, "code": "busy", "message": "An edit is being sent. Try again in a moment."}
+        except StoreError as exc:
+            reply = {"ok": False, "code": "database", "message": str(exc)}
+        except Exception as exc:
+            # The text of an unexpected error may hold event data, so only its type is reported.
+            print(f"request failed: {type(exc).__name__}", file=sys.stderr)
+            reply = {"ok": False, "code": "internal", "message": "Something went wrong in the calendar helper."}
+        self.emit({"reply": request_id, **reply})
+
+    @staticmethod
+    def _value(request, name, kind):
+        value = request.get(name)
+        if type(value) is not kind:
+            raise RequestError("bad_request", f"The request needs {name}.")
+        return value
+
+    def hello(self, _request):
+        return {"version": __version__, "zone": model.local_zone(), **self.settings(_request)}
+
+    def settings(self, _request):
+        settings, revision, problem = config.load()
+        return {"settings": settings.as_dict(), "revision": revision, "problem": problem}
+
+    def save_settings(self, request):
+        settings = config.from_dict(self._value(request, "settings", dict))
+        revision = config.save(settings, self._value(request, "revision", str))
+        self.changed("settings", "calendars")
+        return {"settings": settings.as_dict(), "revision": revision, "problem": None}
+
+    def accounts(self, _request):
+        """List accounts. An unreachable GOA is reported and changes nothing."""
+        problem = None
+        try:
+            listed = self.goa.accounts()
+        except GoaError as exc:
+            listed, problem = None, {"code": exc.code, "message": str(exc)}
+        zone = model.local_zone()
+        with Store(self.folder) as store:
+            if listed is not None and store.apply_accounts(listed):
+                self.changed("accounts", "calendars", "events")
+            edits = [event_reply(event, zone) for event in store.edits()]
+            accounts = [{
+                "account": row["id"], "provider": row["provider"], "label": row["label"], "color": row["color"],
+                "state": row["state"], "attention": bool(row["attention"]),
+                "synced_at": row["synced_at"] and model.local_minute(row["synced_at"], zone),
+                "problem": row["problem"] and {"code": row["problem"], "message": PROBLEMS[row["problem"]]},
+                "edits": [edit for edit in edits if edit["account"] == row["id"]],
+            } for row in store.accounts()]
+        return {"goa_problem": problem, "accounts": accounts}
+
+    def calendars(self, _request):
+        zone = model.local_zone()
+        with Store(self.folder) as store:
+            rows = store.calendars()
+        usable = [row for row in rows if row["writable"] and row["state"] == "active"]
+        chosen = config.load()[0].default_calendar
+        default = next((row["id"] for row in usable if row["id"] == chosen), None) \
+            or next((row["id"] for row in usable if row["main"]), None) or (usable[0]["id"] if usable else None)
+        return {"default_calendar": default, "calendars": [{
+            "calendar": row["id"], "account": row["account_id"], "name": row["name"], "color": row["color"],
+            "writable": bool(row["writable"]), "visible": bool(row["visible"]),
+            "read_at": row["read_at"] and model.local_minute(row["read_at"], zone),
+        } for row in rows]}
+
+    def range(self, request):
+        generation = self._value(request, "generation", int)
+        first, end = (self._value(request, name, str) for name in ("start", "end"))
+        days = (model.read_day(end, "end") - model.read_day(first, "start")).days
+        if not 0 < days <= MAX_RANGE_DAYS:
+            raise RequestError("bad_request", f"A range needs 1 to {MAX_RANGE_DAYS} days.")
+        zone = model.local_zone()
+        with Store(self.folder) as store:
+            events, coverage = store.range(first, end, zone)
+        read_at = coverage["read_at"]
+        return {"generation": generation, "start": first, "end": end,
+                "coverage": {"complete": coverage["complete"], "loading": False,
+                             "read_at": read_at and model.local_minute(read_at, zone)},
+                "events": sorted((event_reply(event, zone) for event in events), key=event_order)}
+
+    def set_calendar_visible(self, request):
+        with Store(self.folder) as store:
+            store.set_calendar_visible(self._value(request, "calendar", str), self._value(request, "visible", bool))
+        self.changed("calendars", "events")
+        return {}
+
+    def set_account_enabled(self, request):
+        account_id, enabled = self._value(request, "account", str), self._value(request, "enabled", bool)
+        with Store(self.folder) as store, SendLock(self.folder, SEND_LOCK_SECONDS) as lock:
+            store.set_account_enabled(account_id, enabled, lock)
+        self.changed("accounts", "calendars", "events")
+        return {}
+
+
+def serve(helper, stream):
+    """Answer requests until the stream ends."""
+    with ThreadPoolExecutor(WORKERS) as pool:
+        while line := stream.readline(MAX_LINE):
+            if not line.endswith(b"\n") and len(line) == MAX_LINE:
+                while (rest := stream.readline(MAX_LINE)) and not rest.endswith(b"\n"):
+                    pass
+                line = b""
+            pool.submit(helper.answer, line)
+
+
+def main():
+    serve(Helper(data_folder(), Goa(), sys.stdout.buffer), sys.stdin.buffer)
+
+
+if __name__ == "__main__":
+    main()

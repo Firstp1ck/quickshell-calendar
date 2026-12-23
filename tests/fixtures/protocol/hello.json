@@ -1,0 +1,13 @@
+{
+  "wave": "1",
+  "request": {"id": 1, "request": "hello"},
+  "reply": {
+    "reply": 1,
+    "ok": true,
+    "version": "0.1.0",
+    "zone": "Europe/Zurich",
+    "settings": {"default_calendar": null, "first_weekday": "monday", "background_sync": true},
+    "revision": "e3b0c44298fc1c14",
+    "problem": null
+  }
+}

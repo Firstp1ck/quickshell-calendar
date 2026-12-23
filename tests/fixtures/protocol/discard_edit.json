@@ -1,0 +1,5 @@
+{
+  "wave": "3",
+  "request": {"id": 22, "request": "discard_edit", "operation_id": "44444444444444444444444444444444"},
+  "reply": {"reply": 22, "ok": true}
+}

@@ -1,0 +1,12 @@
+{
+  "wave": "3",
+  "request": {
+    "id": 20,
+    "request": "resolve_conflict",
+    "operation_id": "55555555555555555555555555555555",
+    "choice": "keep_mine",
+    "shown_version": "\"workshop-2\"",
+    "new_operation_id": null
+  },
+  "reply": {"reply": 20, "ok": true}
+}

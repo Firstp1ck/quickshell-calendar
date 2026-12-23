@@ -1,0 +1,5 @@
+{
+  "wave": "1",
+  "request": {"id": 10, "request": "dance"},
+  "reply": {"reply": 10, "ok": false, "code": "unknown_request", "message": "This request is not known."}
+}

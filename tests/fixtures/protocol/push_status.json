@@ -1,0 +1,14 @@
+{
+  "wave": "2a",
+  "push": {
+    "event": "status",
+    "syncing": false,
+    "offline": true,
+    "synced_at": "2026-03-09T08:30",
+    "waiting": 3,
+    "held": 1,
+    "failed": 1,
+    "conflicts": 2,
+    "sign_in": ["account_1700000003_0"]
+  }
+}
