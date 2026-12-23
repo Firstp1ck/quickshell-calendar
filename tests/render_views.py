@@ -76,7 +76,7 @@ SCENES = {
     "accounts": "app.openAccounts()",
     "accounts-discard": "app.openAccounts(); click('discard-44444444444444444444444444444444')",
     "accounts-many": "many(); app.openAccounts()",
-    "accounts-many-end": "many(); app.openAccounts(); findChild(app, 'accountsPage').scroll(100)",
+    "accounts-many-end": "many(); app.openAccounts(); wait(30); findChild(app, 'accountsPage').scroll(100)",
     "accounts-problem": "synced(); accounts(two()); app.openAccounts(); findChild(app, 'accountsPage').scroll(100);"
                         " click('background-sync'); reply('error_settings_changed', {}, 'save_settings'); reply('settings', {installed: true})",
     "accounts-not-installed": "synced(); accounts(two()); app.openAccounts(); app.installed = false; wait(30); findChild(app, 'accountsPage').scroll(100)",
