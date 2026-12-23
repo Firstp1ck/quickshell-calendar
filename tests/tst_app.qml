@@ -23,10 +23,9 @@ Item {
         property var sent: []
         property var fixtures: ({})
         SignalSpy { id: dismissed; target: app; signalName: "dismiss" }
-        SignalSpy { id: accountsPage; target: app; signalName: "accountsRequested" }
 
         function initTestCase() {
-            for (const name of ["hello", "range", "accounts", "calendars", "push_status"]) {
+            for (const name of ["hello", "range", "accounts", "calendars", "push_status", "event"]) {
                 const request = new XMLHttpRequest()
                 request.open("GET", Qt.resolvedUrl("fixtures/protocol/" + name + ".json"), false)
                 request.send()
@@ -38,6 +37,7 @@ Item {
             now = new Date(2026, 2, 10, 10, 20)
             app.active = false
             app.disconnected()
+            app.firstRun = false
             app.show("month")
             app.tick()
             app.pick("2026-03-10")
@@ -50,7 +50,7 @@ Item {
             answer("range")
             app.focusPage()
             sent = []
-            for (const spy of [dismissed, accountsPage]) spy.clear()
+            dismissed.clear()
         }
         function asked(name) { return sent.filter(message => message.request === name) }
         // Answer the newest request of this name with its fixture.
@@ -80,7 +80,7 @@ Item {
             const range = asked("range").pop()
             compare([range.start, range.end], ["2026-03-01", "2026-04-12"])
             app.receive({event: "changed", what: ["settings"]})
-            app.receive({reply: sent[sent.length - 1].id, ok: true, settings: fixtures.hello.reply.settings, problem: null})
+            app.receive({reply: sent[sent.length - 1].id, ok: true, settings: fixtures.hello.reply.settings, revision: "2", problem: null})
             tryCompare(app, "firstDay", "2026-02-23")
             compare(new Set(sent.map(message => message.id)).size, sent.length)
         }
@@ -113,7 +113,7 @@ Item {
             }
         }
         function test_late_settings_and_calendars_are_dropped() {
-            const settings = first => ({ok: true, settings: {default_calendar: null, first_weekday: first, background_sync: true}, problem: null})
+            const settings = first => ({ok: true, settings: {default_calendar: null, first_weekday: first, background_sync: true}, revision: "2", problem: null})
             const calendars = name => ({ok: true, calendars: [Object.assign({}, fixtures.calendars.reply.calendars[0], {name: name})]})
             for (let round = 0; round < 2; round++) app.receive({event: "changed", what: ["settings", "calendars"]})
             const [oldSettings, newSettings] = asked("settings")
@@ -292,10 +292,18 @@ Item {
             app.receive({event: "changed", what: ["events"]})
             answer("range", {events: renamed})
             compare(app.opened.title, "Party")
+            // It moved to another month.
+            const key = app.opened.key
             app.receive({event: "changed", what: ["events"]})
             answer("range", {events: []})
+            compare(asked("event").pop().key, key)
+            answer("event", {event: Object.assign({}, app.opened, {title: "Far away"})})
+            compare([app.page, app.opened.title], ["event", "Far away"])
+            app.receive({event: "changed", what: ["events"]})
+            answer("range", {events: []})
+            answer("event", {ok: false, code: "not_found", message: "This event no longer exists."})
             compare(app.page, "calendar")
-            compare(notices(), ["The event was moved or removed."])
+            compare(notices(), ["The event was removed."])
         }
         function test_open_in_browser() {
             app.openEvent(find("Birthday Tim"))
@@ -313,7 +321,15 @@ Item {
             verify(notices()[0].startsWith("Offline, as of ") && notices()[0].endsWith(" 08:30"))
             compare(part("signIn").text, "Sign in to club@example.com")
             mouseClick(part("signIn"))
-            compare(accountsPage.count, 1)
+            compare(app.page, "accounts")
+            verify(!part("signIn").visible)
+            for (const text of ["2 conflicts", "1 not sent", "1 on hold"]) {
+                app.show("month")
+                wait(20)
+                mouseClick(part("leads-" + text))
+                compare(app.page, "accounts", text)
+            }
+            app.show("month")
             status({offline: false, waiting: 0, held: 0, failed: 0, conflicts: 0, sign_in: []})
             verify(!part("status").visible)
         }
@@ -392,17 +408,14 @@ Item {
             compare(notices(), [])
             tryVerify(() => asked("range").length === 1)
         }
-        function test_welcome_without_accounts() {
+        function test_all_accounts_switched_off() {
             app.receive({event: "changed", what: ["events", "accounts"]})
             answer("range", {events: []})
-            answer("accounts", {accounts: []})
-            verify(part("welcome").visible && !part("month").visible)
-            compare(app.welcome.title, "Welcome")
+            answer("accounts", {accounts: [Object.assign({}, fixtures.accounts.reply.accounts[0], {state: "off", edits: []})]})
+            verify(part("allOff").visible && !part("month").visible)
+            wait(20)
             mouseClick(part("accounts"))
-            compare(accountsPage.count, 1)
-            app.receive({event: "changed", what: ["accounts"]})
-            answer("accounts", {accounts: [], goa_problem: {code: "goa_unavailable", message: "No answer."}})
-            compare(app.welcome.text, "No answer.")
+            compare(app.page, "accounts")
         }
 
         function test_becoming_active_reads_again() {

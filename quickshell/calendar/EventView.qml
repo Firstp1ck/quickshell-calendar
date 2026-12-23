@@ -185,8 +185,7 @@ FocusScope {
                 }
                 ActionButton {
                     objectName: "send"
-                    // Another open edit of the series has to go first.
-                    visible: ["held", "failed"].includes(view.edit?.state) && view.edit.code !== "series_busy"
+                    visible: Words.canSend(view.edit)
                     implicitHeight: view.theme.strip
                     outlined: true
                     selected: true

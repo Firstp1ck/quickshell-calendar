@@ -17,6 +17,7 @@ FloatingWindow {
         parent: window.contentItem
         anchors.fill: parent
         quits: true
+        shown: window.visible
         dismissHint: "Close calendar (Esc)"
         onRequest: message => helper.write(JSON.stringify(message) + "\n")
         onDismiss: Qt.quit()

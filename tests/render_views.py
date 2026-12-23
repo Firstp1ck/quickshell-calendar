@@ -69,8 +69,17 @@ SCENES = {
     "offline-not-loaded": "range([], {complete: false, loading: false, read_at: null})",
     "error": "app.receive({event: 'changed', what: ['settings']}); fail()",
     "helper-stopped": "app.disconnected()",
-    "welcome": "synced(); range([]); accounts([])",
-    "accounts-unavailable": "synced(); range([]); accounts([], {code: 'goa_unavailable', message: 'GNOME Online Accounts does not answer.'})",
+    "accounts-first": "synced(); range([]); accounts([])",
+    "accounts-first-missing": "synced(); range([]); accounts([]); click('add-account'); reply('error_missing_program', {}, 'open_accounts')",
+    "accounts-first-two": "synced(); range([]); accounts([]); accounts(two())",
+    "accounts-first-unavailable": "synced(); range([]); accounts([], {code: 'goa_unavailable', message: 'GNOME Online Accounts does not answer.'})",
+    "accounts": "app.openAccounts()",
+    "accounts-discard": "app.openAccounts(); click('discard-44444444444444444444444444444444')",
+    "accounts-many": "many(); app.openAccounts()",
+    "accounts-many-end": "many(); app.openAccounts(); findChild(app, 'accountsPage').scroll(100)",
+    "accounts-problem": "synced(); accounts(two()); app.openAccounts(); findChild(app, 'accountsPage').scroll(100);"
+                        " click('background-sync'); reply('error_settings_changed', {}, 'save_settings'); reply('settings')",
+    "accounts-off": "synced(); range([]); accounts(two('off'))",
     "sign-in": "synced(); status({offline: false, waiting: 0, held: 0, failed: 0, conflicts: 0})",
 }
 
@@ -112,6 +121,7 @@ Item {
             app.view = "month"
             app.cursor = "2026-03-10"
             app.report("")
+            app.firstRun = false
             app.cameFrom = ""
             app.connected()
             status({})
@@ -130,6 +140,24 @@ Item {
             app.sendRange()
             app.receive({reply: last.range.id, ok: true, generation: last.range.generation, start: "2026-02-23", end: "2026-04-06",
                          coverage: coverage ?? {complete: true, loading: false, read_at: "2026-03-09T08:30"}, events: events})
+        }
+        // Two accounts without edits. The second one was just added.
+        function two(state) {
+            return fixtures.accounts.reply.accounts.slice(0, 2).map((each, index) => Object.assign({}, each,
+                {edits: [], state: state ?? "active", synced_at: index ? null : "2026-03-10T10:19"}))
+        }
+        function many() {
+            const [work, home, club, old] = fixtures.accounts.reply.accounts
+            const extra = {account: "extra", color: "#6a1b9a", attention: false, edits: [], synced_at: "2026-03-10T10:19", problem: null, state: "active", provider: "google"}
+            const list = [work, home, club,
+                Object.assign({}, extra, {label: "secretary.of.the.regional.association.for.outdoor.education@very-long-company-name.example.com"}),
+                Object.assign({}, extra, {account: "goa", label: "tim@example.com", state: "off_in_goa", provider: "ms_graph"}),
+                Object.assign({}, extra, {account: "off", label: "lea@example.com", state: "off"}), old]
+            accounts(list)
+            app.askCalendars()
+            const calendars = fixtures.calendars.reply.calendars.concat(["Courses", "Rooms and equipment of the regional office in the main building",
+                "Holidays", "Travel"].map((name, index) => ({calendar: "c" + index, account: "extra", name: name, color: extra.color, writable: index !== 2, visible: index !== 1})))
+            reply("calendars", {calendars: calendars})
         }
         function synced() {
             status({offline: false, synced_at: "2026-03-10T10:19", waiting: 0, held: 0, failed: 0, conflicts: 0, sign_in: []})

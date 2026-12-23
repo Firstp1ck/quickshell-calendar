@@ -25,7 +25,7 @@ Item {
         SignalSpy { id: dismissed; target: app; signalName: "dismiss" }
 
         function initTestCase() {
-            for (const name of ["hello", "range", "accounts", "calendars", "load_series", "save_event_change", "save_event_new",
+            for (const name of ["hello", "range", "accounts", "calendars", "load_series", "event", "save_event_change", "save_event_new",
                                 "save_event_series", "error_invalid"]) {
                 const request = new XMLHttpRequest()
                 request.open("GET", Qt.resolvedUrl("fixtures/protocol/" + name + ".json"), false)
@@ -396,16 +396,29 @@ Item {
             verify(again.operation_id !== first.operation_id)
         }
         function test_changed_again_takes_the_new_values() {
+            app.receive({event: "changed", what: ["events"]})
+            answer("range", {events: changed("Pottery course", {repeat: null, series: false})})
             edit("Pottery course")
             type("edit-title", "Pottery")
             save()
             refuse("changed_again", "This event was saved in the meantime. Open it again.", null)
-            const sent = {key: "sent", version: "\"1\"", location: "Studio 4", edit: null, repeat: null, series: false}
+            const sent = {key: "sent", version: "\"1\"", location: "Studio 4", edit: null}
             answer("range", {events: changed("Pottery course", sent)})
+            answer("event", {event: app.events.find(event => event.key === "sent")})
             compare(part("remarks").text, "This event changed in the meantime. Check it and save again.")
             compare([part("edit-title").text, part("edit-location").text, editor.changed], ["Pottery", "Studio 4", ["title"]])
             const again = save()
             compare([again.key, again.seen.version, again.fields.location], ["sent", "\"1\"", "Studio 4"])
+        }
+        function test_draft_of_a_sent_series_does_not_become_one_date() {
+            edit("Pottery course")
+            type("edit-title", "Pottery")
+            save()
+            refuse("changed_again", "The series was saved in the meantime.", null)
+            answer("range", {events: changed("Pottery course", {key: "date", version: "\"1\"", edit: null, repeat: null})})
+            answer("event", {event: app.events.find(event => event.key === "date")})
+            compare([app.page, part("edit-title").text, part("remarks").text], ["editor", "Pottery", "The series was saved in the meantime."])
+            compare(editor.seen.edit.operation, "create")
         }
         function test_changed_series_is_loaded_again() {
             editSeries()

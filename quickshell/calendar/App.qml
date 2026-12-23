@@ -14,7 +14,11 @@ Rectangle {
     property var clock: () => new Date()
 
     property bool quits: false // dismissing ends the program, and an open draft with it
-    property string page: "calendar" // or "event", "editor"
+    property string page: "calendar" // or "event", "editor", "accounts"
+    property string origin: "calendar" // the page the event was opened from
+    property bool firstRun: false // the accounts page welcomes a user without accounts
+    // Whether the user may be looking. A window can be in sight without being active.
+    property bool shown: active
     property string view: "month" // or "week", "day"
     property string today
     property int minute: 0
@@ -28,7 +32,7 @@ Rectangle {
     property int lastId: 0
     property var pending: ({}) // request id: {name, done}; done gets the reply and returns true when it handled an error
     property var newest: ({}) // request name: id of its newest request, for the requests in snapshots
-    readonly property var snapshots: ["settings", "calendars", "accounts", "range"]
+    readonly property var snapshots: ["settings", "calendars", "accounts", "range", "event"]
     property int generation: 0
     property bool waitingForRange: false
     property bool accountsAgain: false
@@ -37,11 +41,17 @@ Rectangle {
     property string messageFrom: "" // the request that failed
 
     property var settings: ({default_calendar: null, first_weekday: "monday", background_sync: true})
+    property string revision // of the settings file
+    property var savings: [] // changed settings, [{name, value}], of which the first is being saved
+    property var settingProblems: ({}) // name of a setting: why it was not saved
+    property var wishes: ({}) // account or calendar: whether the user just switched it on
     property var events: []
     property string eventsText: "[]"
     property var loaded: ({start: "", end: ""})
     property var coverage: ({complete: true, loading: false, read_at: null})
     property var accounts: null // null until the first answer
+    property string accountsText
+    property string addProblem // why the window of Online Accounts did not open
     property var goaProblem: null
     property var calendars: []
     property string defaultCalendar
@@ -58,26 +68,22 @@ Rectangle {
     readonly property string endDay: firstDay ? Days.addDays(firstDay, dayCount) : ""
     readonly property bool rangeLoaded: loaded.start <= firstDay && endDay <= loaded.end
     readonly property bool loading: helperRunning && (!ready || waitingForRange && !rangeLoaded || coverage.loading)
-    readonly property var currentView: page === "event" ? eventView : page === "editor" ? editor : view === "month" ? monthView : timeGrid
+    readonly property bool browsing: page === "calendar" || page === "event"
+    readonly property var currentView: page === "event" ? eventView : page === "editor" ? editor : page === "accounts" ? accountsView : view === "month" ? monthView : timeGrid
     readonly property var signIn: (accounts ?? []).filter(each =>
         each.state === "active" && (status ? status.sign_in.includes(each.account) : each.attention))
-    // Why there is nothing to show, or null.
-    readonly property var welcome: {
-        if (!accounts || events.length || accounts.some(each => each.state === "active")) return null
-        if (goaProblem) return {title: "Accounts are not available", text: goaProblem.message}
-        if (accounts.length) return {title: "No account is switched on", text: "Switch on an account to see its events here."}
-        return {title: "Welcome", text: "Add a Google or Microsoft account to see your events here."}
-    }
+    readonly property bool asksSignIn: signIn.length > 0 && page !== "accounts" && !message && !helperStopped
+    readonly property bool allOff: !!accounts?.length && !events.length && !accounts.some(each => each.state === "active")
     readonly property var notices: {
         if (helperStopped) return [{text: "The calendar helper stopped and starts again in a moment", tone: theme.error}]
         if (message) return [{text: message, tone: theme.error}]
         const list = []
-        const add = (number, text, tone) => { if (number) list.push({text: text, tone: tone}) }
+        const add = (number, text, tone, leads) => { if (number) list.push({text: text, tone: tone, leads: !!leads && page !== "accounts"}) }
         add(slow.passed, "Loading…", theme.primary)
         add(status?.offline, "Offline" + (status?.synced_at ? ", as of " + Words.momentText(status.synced_at, today) : ""), theme.warning)
-        add(status?.conflicts, Words.count(status?.conflicts, "conflict", "conflicts"), theme.warning)
-        add(status?.failed, status?.failed + " not sent", theme.error)
-        add(status?.held, status?.held + " on hold", theme.ink)
+        add(status?.conflicts, Words.count(status?.conflicts, "conflict", "conflicts"), theme.warning, true)
+        add(status?.failed, status?.failed + " not sent", theme.error, true)
+        add(status?.held, status?.held + " on hold", theme.ink, true)
         add(status?.waiting, status?.waiting + " waiting", theme.ink)
         add(ready && rangeLoaded && !coverage.complete && !coverage.loading, "May be out of date", theme.warning)
         return list
@@ -94,7 +100,6 @@ Rectangle {
 
     signal request(var message)
     signal dismiss()
-    signal accountsRequested()
 
     color: theme.surface
     radius: theme.radius
@@ -105,6 +110,7 @@ Rectangle {
         tick()
         syncIfNeeded(true)
     }
+    onShownChanged: if (shown && page === "accounts") checkAccounts()
     onFirstDayChanged: askRange()
     onDayCountChanged: askRange()
     onLoadingChanged: slow.passed = false
@@ -141,6 +147,9 @@ Rectangle {
         waitingForRange = false
         accountsAsked = false
         cancelSeries()
+        savings = []
+        wishes = {}
+        addProblem = ""
         pending = {}
         newest = {}
         status = null
@@ -182,7 +191,7 @@ Rectangle {
     function askSettings() {
         send(ready ? "settings" : "hello", {}, reply => {
             if (reply.ok) {
-                settings = reply.settings
+                takeSettings(reply)
                 if (reply.problem) report(reply.problem.message, "settings")
             }
             if (ready) return
@@ -192,6 +201,32 @@ Rectangle {
             askRange()
             askCalendars()
             askAccounts()
+        })
+    }
+    function takeSettings(reply) {
+        settings = reply.settings
+        revision = reply.revision
+    }
+    // One after the other, because each needs the revision that the one before left.
+    function changeSetting(name, value) {
+        savings = savings.concat({name: name, value: value})
+        if (savings.length === 1) saveSetting()
+    }
+    function saveSetting() {
+        const {name, value} = savings[0]
+        settingProblems = Object.assign({}, settingProblems, {[name]: ""})
+        send("save_settings", {settings: Object.assign({}, settings, {[name]: value}), revision: revision}, reply => {
+            if (reply.ok) takeSettings(reply)
+            else settingProblems = Object.assign({}, settingProblems, {[name]: reply.message})
+            if (reply.code === "settings_changed") {
+                // The others would fail for the same reason.
+                savings = []
+                askSettings()
+                return true
+            }
+            savings = savings.slice(1)
+            if (savings.length) saveSetting()
+            return true
         })
     }
     // Several reasons to read the days at once make one request.
@@ -210,35 +245,51 @@ Rectangle {
     }
     function takeRange(reply) {
         const text = JSON.stringify(reply.events)
-        const before = events
         loaded = {start: reply.start, end: reply.end}
         coverage = reply.coverage
         // The same events must not rebuild the view.
         if (text !== eventsText) {
             eventsText = text
             events = reply.events
-            if (opened) follow(opened, before)
         }
-        if (outdated && opened && opened.version !== editor.seen?.version) {
-            outdated = false
-            editor.rebase(opened)
-        }
+        if (opened) follow()
     }
     // Show the current state of the open event.
-    function follow(event, before) {
-        const wasNew = event.edit?.operation === "create"
-        opened = events.find(each => each.key === event.key) ?? null
-        // After a new event was sent it has another key.
-        if (!opened && wasNew) opened = events.find(each => !before.some(old => old.key === each.key)
-            && ["calendar", "title", "all_day", "start_date", "start_time"].every(name => each[name] === event[name])) ?? null
-        if (opened || page !== "event") return
-        page = "calendar"
-        if (!wasNew) report("The event was moved or removed.")
+    function follow() {
+        const key = opened.key
+        const shown = events.find(each => each.key === key)
+        if (shown) {
+            takeOpened(shown)
+            return
+        }
+        // It is on another day or hidden, or a new event got another key when it was sent.
+        send("event", {key: key}, reply => {
+            if (opened?.key !== key) return true
+            if (reply.ok) takeOpened(reply.event)
+            if (reply.code !== "not_found") return
+            const wasNew = opened.edit?.operation === "create"
+            // The dates of a series that was just sent are still being read.
+            if (wasNew && coverage.loading) return true
+            opened = null
+            if (page === "event") {
+                page = origin
+                if (!wasNew) report("The event was removed.")
+            }
+            return true
+        })
+    }
+    function takeOpened(event) {
+        if (JSON.stringify(event) !== JSON.stringify(opened)) opened = event
+        if (!outdated || opened.version === editor.seen?.version) return
+        outdated = false
+        // The draft of a whole new series must not turn into a change of its first date.
+        if (!editor.seen?.repeat || opened.repeat) editor.rebase(opened)
     }
     function askCalendars() {
         send("calendars", {}, reply => {
             if (!reply.ok) return
             calendars = reply.calendars
+            settle(calendars, each => each.calendar, each => each.visible)
             defaultCalendar = reply.default_calendar ?? ""
         })
     }
@@ -249,15 +300,49 @@ Rectangle {
         accountsAsked = true
         send("accounts", {}, reply => {
             accountsAsked = false
-            if (reply.ok) {
-                accounts = reply.accounts
-                goaProblem = reply.goa_problem
-            }
+            if (reply.ok) takeAccounts(reply)
             syncIfNeeded(false)
             if (accountsAgain) askAccounts()
             // Another process, such as the background sync, is reading the accounts.
             else if (reply.code === "busy") accountsRetry.restart()
             return reply.code === "busy"
+        })
+    }
+    function takeAccounts(reply) {
+        const text = JSON.stringify(reply.accounts)
+        goaProblem = reply.goa_problem
+        // Asked every few seconds, so the same answer must not rebuild the page.
+        if (text !== accountsText) {
+            accountsText = text
+            accounts = reply.accounts
+        }
+        settle(accounts, each => each.account, each => each.state !== "off")
+        if (accounts.length || page !== "calendar") return
+        firstRun = true
+        page = "accounts"
+    }
+    function checkAccounts() {
+        if (ready && !accountsAsked) askAccounts()
+    }
+    function wish(id, on, name, fields) {
+        wishes = Object.assign({}, wishes, {[id]: on})
+        send(name, fields, reply => { if (!reply.ok) forget([id]) })
+    }
+    function forget(ids) {
+        if (!ids.length) return
+        const left = Object.assign({}, wishes)
+        for (const id of ids) delete left[id]
+        wishes = left
+    }
+    // A wish ends when the helper's answer shows the same.
+    function settle(list, id, on) {
+        forget(list.filter(each => wishes[id(each)] === on(each)).map(id))
+    }
+    function openOnlineAccounts() {
+        addProblem = ""
+        send("open_accounts", {}, reply => {
+            if (!reply.ok) addProblem = reply.message
+            return true
         })
     }
     function sync() {
@@ -275,7 +360,7 @@ Rectangle {
     }
     // Reads an account once that was just added, and with `aged` also when the last sync is some time ago.
     function syncIfNeeded(aged) {
-        if (!active || !status || status.syncing) return
+        if (!active && !shown || !status || status.syncing) return
         const old = clock().getTime() - 120000
         const last = status.synced_at ? new Date(status.synced_at).getTime() : 0
         const added = !accountsAsked && (accounts ?? []).some(each =>
@@ -362,6 +447,12 @@ Rectangle {
             if (reply.ok && page === "event") page = "calendar"
         })
     }
+    function sendEdit(event) {
+        send("send_edits", {operation_ids: [event.edit.operation_id]}, () => {})
+    }
+    function discardEdit(event) {
+        send("discard_edit", {operation_id: event.edit.operation_id}, () => {})
+    }
     function resolve(event, choice) {
         send("resolve_conflict", {operation_id: event.edit.operation_id, choice: choice, shown_version: event.edit.theirs?.version ?? null,
             new_operation_id: choice === "create_again" ? editor.newId() : null}, () => {})
@@ -390,8 +481,16 @@ Rectangle {
     }
     function openEvent(event) {
         report("")
+        origin = page === "accounts" ? "accounts" : "calendar"
         opened = event
         page = "event"
+    }
+    function openAccounts() {
+        report("")
+        addProblem = ""
+        settingProblems = {}
+        firstRun = false
+        page = "accounts"
     }
     function step(by) {
         pick(view === "month" ? Days.addMonths(cursor, by) : Days.addDays(cursor, by * dayCount))
@@ -408,12 +507,15 @@ Rectangle {
     function back() {
         if (page === "editor") editor.back()
         else if (page === "event" && eventView.asking) eventView.answer("")
-        else if (page === "event") page = "calendar"
-        else if (cameFrom) show(cameFrom)
+        else if (page === "event") page = origin
+        else if (page === "accounts" && accountsView.asking) accountsView.asking = ""
+        else if (page === "accounts" && !firstRun) page = "calendar"
+        else if (page === "calendar" && cameFrom) show(cameFrom)
         else dismiss()
     }
     function focusPage() {
-        if (page === "calendar") opened = null
+        if (page === "calendar" || page === "accounts") opened = null
+        if (page === "accounts") checkAccounts()
         if (page !== "event") cancelSeries()
         if (page === "editor") editor.focusTitle()
         else currentView.forceActiveFocus()
@@ -426,6 +528,10 @@ Rectangle {
         if (page === "editor") return
         if (page === "event") {
             eventView.scroll(down)
+            return
+        }
+        if (page === "accounts") {
+            accountsView.scroll(down)
             return
         }
         if (view === "month") pick(Days.addDays(cursor, right + 7 * down))
@@ -444,12 +550,12 @@ Rectangle {
     Keys.onRightPressed: arrow(1, 0)
     Keys.onUpPressed: arrow(0, -1)
     Keys.onDownPressed: arrow(0, 1)
-    Shortcut { sequence: "D"; enabled: app.page !== "editor"; onActivated: app.show("day") }
-    Shortcut { sequence: "W"; enabled: app.page !== "editor"; onActivated: app.show("week") }
-    Shortcut { sequence: "M"; enabled: app.page !== "editor"; onActivated: app.show("month") }
-    Shortcut { sequence: "T"; enabled: app.page !== "editor"; onActivated: app.showToday() }
-    Shortcut { sequence: "N"; enabled: app.page !== "editor"; onActivated: app.addEvent(app.cursor) }
-    Shortcut { sequence: "Delete"; enabled: app.page !== "editor"; onActivated: app.deleteFocused() }
+    Shortcut { sequence: "D"; enabled: app.browsing; onActivated: app.show("day") }
+    Shortcut { sequence: "W"; enabled: app.browsing; onActivated: app.show("week") }
+    Shortcut { sequence: "M"; enabled: app.browsing; onActivated: app.show("month") }
+    Shortcut { sequence: "T"; enabled: app.browsing; onActivated: app.showToday() }
+    Shortcut { sequence: "N"; enabled: app.browsing; onActivated: app.addEvent(app.cursor) }
+    Shortcut { sequence: "Delete"; enabled: app.browsing; onActivated: app.deleteFocused() }
     Shortcut { sequence: "Ctrl+S"; enabled: app.page === "editor"; onActivated: editor.save() }
     Shortcut { sequence: "Escape"; onActivated: app.back() }
 
@@ -462,6 +568,13 @@ Rectangle {
         repeat: true
         running: app.active
         onTriggered: app.sync()
+    }
+    // An account that is added or signed in again shows up here by itself.
+    Timer {
+        interval: 3000
+        repeat: true
+        running: app.shown && app.page === "accounts"
+        onTriggered: app.checkAccounts()
     }
     Timer {
         id: accountsRetry
@@ -506,7 +619,7 @@ Rectangle {
                 spacing: app.theme.unit
                 HeaderButton {
                     objectName: "back"
-                    visible: app.page !== "calendar"
+                    visible: app.page !== "calendar" && !(app.page === "accounts" && app.firstRun)
                     text: "\uf053"
                     hint: "Back (Esc)"
                     onClicked: app.back()
@@ -514,7 +627,8 @@ Rectangle {
                 LabelText {
                     objectName: "title"
                     Layout.fillWidth: true
-                    text: app.page === "event" ? "Event" : app.page === "editor" ? editor.heading : app.view === "week"
+                    text: app.page === "event" ? "Event" : app.page === "editor" ? editor.heading
+                        : app.page === "accounts" ? app.firstRun ? "Calendar" : "Accounts and settings" : app.view === "week"
                         ? Words.weekTitle(app.firstDay, Days.addDays(app.firstDay, 6))
                         : app.view === "day" ? Words.plainDate(app.cursor) : Words.monthTitle(app.cursor)
                     fontSizeMode: Text.HorizontalFit
@@ -576,7 +690,7 @@ Rectangle {
                         visible: app.page === "calendar"
                         text: "\uf013"
                         hint: "Accounts and settings"
-                        onClicked: app.accountsRequested()
+                        onClicked: app.openAccounts()
                     }
                     HeaderButton {
                         objectName: "close"
@@ -597,7 +711,7 @@ Rectangle {
                 id: monthView
                 objectName: "month"
                 anchors.fill: parent
-                visible: app.page === "calendar" && app.view === "month" && !app.welcome
+                visible: app.page === "calendar" && app.view === "month" && !app.allOff
                 events: app.view === "month" ? app.events : []
                 firstDay: Days.monthGrid(app.cursor || "2000-01-01", app.settings.first_weekday)[0].date
                 cursor: app.cursor
@@ -610,7 +724,7 @@ Rectangle {
                 id: timeGrid
                 objectName: "time"
                 anchors.fill: parent
-                visible: app.page === "calendar" && app.view !== "month" && !app.welcome
+                visible: app.page === "calendar" && app.view !== "month" && !app.allOff
                 events: app.view === "month" ? [] : app.events
                 firstDay: app.view === "day" ? app.cursor : Days.weekStart(app.cursor || "2000-01-01", app.settings.first_weekday)
                 dayCount: app.view === "day" ? 1 : 7
@@ -637,10 +751,38 @@ Rectangle {
                 onDeleteRequested: (event, whole) => app.deleteEvent(event, whole)
                 onSeriesRequested: (event, purpose) => app.askSeries(event, purpose)
                 onLoadingCancelled: app.cancelSeries()
-                onSendRequested: event => app.send("send_edits", {operation_ids: [event.edit.operation_id]}, () => {})
-                onDiscardRequested: event => app.send("discard_edit", {operation_id: event.edit.operation_id}, () => {})
+                onSendRequested: event => app.sendEdit(event)
+                onDiscardRequested: event => app.discardEdit(event)
                 onChoiceMade: (event, choice) => app.resolve(event, choice)
                 onLinkRequested: event => app.send("open_link", {key: event.key}, () => {})
+            }
+            AccountsView {
+                id: accountsView
+                objectName: "accountsPage"
+                anchors.fill: parent
+                visible: app.page === "accounts"
+                firstRun: app.firstRun
+                accounts: app.accounts ?? []
+                calendars: app.calendars
+                wishes: app.wishes
+                settings: Object.assign({}, app.settings, ...app.savings.map(each => ({[each.name]: each.value})))
+                defaultCalendar: app.defaultCalendar
+                settingProblems: app.settingProblems
+                goaProblem: app.goaProblem?.message ?? ""
+                addProblem: app.addProblem
+                syncing: !!app.status?.syncing
+                today: app.today
+                onAccountsRequested: app.openOnlineAccounts()
+                onAccountSwitched: (account, on) => app.wish(account, on, "set_account_enabled", {account: account, enabled: on})
+                onCalendarSwitched: (calendar, on) => app.wish(calendar, on, "set_calendar_visible", {calendar: calendar, visible: on})
+                onSettingChanged: (name, value) => app.changeSetting(name, value)
+                onSendRequested: event => app.sendEdit(event)
+                onDiscardRequested: event => app.discardEdit(event)
+                onEventOpened: event => app.openEvent(event)
+                onFinished: {
+                    app.firstRun = false
+                    app.page = "calendar"
+                }
             }
             EventEditor {
                 id: editor
@@ -660,15 +802,15 @@ Rectangle {
                 }
             }
             ColumnLayout {
-                objectName: "welcome"
-                visible: !!app.welcome && app.page === "calendar"
+                objectName: "allOff"
+                visible: app.allOff && app.page === "calendar"
                 anchors.centerIn: parent
                 width: Math.min(parent.width, 420)
                 spacing: 12
                 LabelText {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
-                    text: app.welcome?.title ?? ""
+                    text: "No account is switched on"
                     font.pixelSize: app.theme.heading
                     font.bold: true
                     color: app.theme.primary
@@ -676,7 +818,7 @@ Rectangle {
                 LabelText {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
-                    text: app.welcome?.text ?? ""
+                    text: "Switch on an account to see its events here."
                     wrapMode: Text.Wrap
                 }
                 ActionButton {
@@ -685,7 +827,7 @@ Rectangle {
                     outlined: true
                     selected: true
                     text: "Accounts"
-                    onClicked: app.accountsRequested()
+                    onClicked: app.openAccounts()
                 }
             }
         }
@@ -699,19 +841,29 @@ Rectangle {
             objectName: "status"
             Layout.fillWidth: true
             Layout.maximumHeight: app.theme.strip
-            visible: app.notices.length > 0 || app.signIn.length > 0
+            visible: app.notices.length > 0 || app.asksSignIn
             spacing: app.theme.gap
             Repeater {
                 model: app.shownNotices
                 LabelText {
+                    id: notice
                     required property var modelData
+                    readonly property bool leads: !!modelData.leads
+                    objectName: leads ? "leads-" + modelData.text : ""
+                    activeFocusOnTab: leads
+                    font.underline: leads && (hover.hovered || activeFocus)
+                    HoverHandler { id: hover; enabled: notice.leads; cursorShape: Qt.PointingHandCursor }
+                    TapHandler { enabled: notice.leads; onTapped: app.openAccounts() }
+                    Keys.onReturnPressed: event => { if (leads && !event.isAutoRepeat) app.openAccounts() }
+                    Keys.onSpacePressed: event => { if (leads && !event.isAutoRepeat) app.openAccounts() }
+                    Accessible.onPressAction: if (leads) app.openAccounts()
                     // A long message stands alone and is shortened.
                     Layout.fillWidth: app.shownNotices.length === 1
                     Layout.maximumWidth: Math.ceil(implicitWidth)
                     text: modelData.text
                     font.pixelSize: app.theme.small
                     color: modelData.tone
-                    Accessible.role: Accessible.StaticText
+                    Accessible.role: leads ? Accessible.Button : Accessible.StaticText
                     Accessible.name: text
                 }
             }
@@ -719,13 +871,13 @@ Rectangle {
             ActionButton {
                 id: signInButton
                 objectName: "signIn"
-                visible: app.signIn.length > 0 && !app.message && !app.helperStopped
+                visible: app.asksSignIn
                 implicitHeight: app.theme.strip
                 outlined: true
                 readonly property string who: app.signIn.length === 1 ? app.signIn[0].label : app.signIn.length + " accounts"
                 text: app.width < 800 ? "Sign in" : "Sign in to " + who
                 Accessible.name: "Sign in to " + who
-                onClicked: app.accountsRequested()
+                onClicked: app.openAccounts()
             }
         }
     }

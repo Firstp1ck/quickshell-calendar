@@ -140,6 +140,30 @@ function editText(edit) {
     return text.replace("Change", {create: "New event", update: "Change", delete: "Deletion"}[edit.operation])
 }
 
+const PROVIDERS = {google: "Google", ms_graph: "Microsoft"}
+
+function accountState(account, syncing, today) {
+    if (account.state === "removed") return "removed from Online Accounts, " + count(account.edits.length, "change", "changes") + " left"
+    if (account.state === "off") return "switched off here"
+    if (account.state === "off_in_goa") return "calendar switched off in Online Accounts"
+    if (account.attention) return "needs a new sign-in"
+    const last = account.synced_at ? momentText(account.synced_at, today) : ""
+    if (account.problem?.code === "offline") return "offline" + (last ? ", as of " + last : "")
+    if (account.problem) return account.problem.message + (last ? " As of " + last + "." : "")
+    if (!last) return syncing ? "reading…" : "not read yet"
+    return "up to date, " + last
+}
+
+// Another open edit of the series has to go first.
+function canSend(edit) {
+    return ["held", "failed"].includes(edit?.state) && edit.code !== "series_busy"
+}
+
+// Edits that are not sent on their own, or not soon.
+function stays(edit, account) {
+    return account.state !== "active" || !["waiting", "sending"].includes(edit.state)
+}
+
 function title(event) {
     return event.title || "No title"
 }

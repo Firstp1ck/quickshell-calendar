@@ -21,7 +21,7 @@ Item {
         property var fixtures: ({})
 
         function initTestCase() {
-            for (const name of ["hello", "range", "accounts", "calendars", "load_series", "resolve_conflict",
+            for (const name of ["hello", "range", "accounts", "calendars", "load_series", "event", "resolve_conflict",
                                 "resolve_conflict_create_again", "discard_edit", "send_edits", "delete_event"]) {
                 const request = new XMLHttpRequest()
                 request.open("GET", Qt.resolvedUrl("fixtures/protocol/" + name + ".json"), false)
@@ -166,11 +166,26 @@ Item {
         }
         function test_page_follows_a_new_event_after_sending() {
             open("Handover")
+            const key = app.opened.key
             change("Handover", event => Object.assign(event, {key: "sent", version: "1", edit: null}))
+            compare(asked("event").map(each => each.key), [key])
+            answer("event", {event: find("Handover")})
             compare([app.page, app.opened.key], ["event", "sent"])
+            // From now on the days have it under this key.
+            change("Handover", event => event.title = "Transfer")
+            compare([asked("event").length, app.opened.title], [1, "Transfer"])
+        }
+        function test_page_waits_for_the_dates_of_a_sent_series() {
+            const without = title => app.events.filter(event => event.title !== title)
             open("Pottery course")
-            app.receive({event: "changed", what: ["events"]})
-            answer("range", {events: app.events.filter(event => event.title !== "Pottery course")})
+            const read = coverage => {
+                app.receive({event: "changed", what: ["events"]})
+                answer("range", {events: without("Pottery course"), coverage: coverage})
+                answer("event", {ok: false, code: "not_found", message: "This event no longer exists."})
+            }
+            read({complete: false, loading: true, read_at: null})
+            compare([app.page, app.opened.title], ["event", "Pottery course"])
+            read({complete: true, loading: false, read_at: null})
             compare([app.page, app.notices.length], ["calendar", 0])
         }
         function test_delete_is_confirmed() {
