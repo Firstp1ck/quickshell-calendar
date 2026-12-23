@@ -15,12 +15,12 @@ FIRST, END = "2026-02-23", "2026-04-06"
 READ_AT = "2026-03-09T07:30:00Z"
 MONTHS = ("2026-02", "2026-03", "2026-04")
 
-ANNA, WORK, CLUB, OLD = "account_1700000001_0", "account_1700000002_0", "account_1700000003_0", "account_1700000004_0"
-GOA_ACCOUNTS = [account(ANNA, identity="anna@example.com"),
-                account(WORK, "ms_graph", "anna.meier@work.example.com"),
-                account(CLUB, identity="club@example.com", attention=True)]
-OLD_ACCOUNT = account(OLD, "ms_graph", "anna@old.example.com")
+GOA_ACCOUNTS = [account("account_1700000001_0", identity="anna@example.com"),
+                account("account_1700000002_0", "ms_graph", "anna.meier@work.example.com"),
+                account("account_1700000003_0", identity="club@example.com", attention=True)]
+OLD_ACCOUNT = account("account_1700000004_0", "ms_graph", "anna@old.example.com")
 
+ANNA, WORK, CLUB, OLD = (model.key(each["id"], each["provider"], each["identity"]) for each in (*GOA_ACCOUNTS, OLD_ACCOUNT))
 HOME, FAMILY = model.key(ANNA, "home"), model.key(ANNA, "family")
 OFFICE, MATCHES, FORMER = model.key(WORK, "office"), model.key(CLUB, "matches"), model.key(OLD, "former")
 
@@ -30,7 +30,7 @@ CREATE, UPDATE, DELETE, FAILED, CONFLICT, GONE, HELD = (f"{number}" * 32 for num
 
 def listed(each):
     """What Goa.accounts() returns for an account of the fake."""
-    return {"account_id": each["id"], "provider": each["provider"], "identity": each["identity"], "label": each["label"],
+    return {"goa_id": each["id"], "provider": each["provider"], "identity": each["identity"], "label": each["label"],
             "attention": each["attention"], "calendar_on": not each["calendar_disabled"]}
 
 
