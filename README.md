@@ -40,14 +40,13 @@ sudo pacman -S --needed gnome-online-accounts-gtk gnome-keyring libnotify xdg-ut
 
 ### 2. Download and start the calendar
 
-Download `Quickshell_Calendar-0.1.0-x86_64.tar` and its `.sha256` file from
-[GitHub Releases](https://github.com/Firstp1ck/quickshell-calendar/releases).
-The archive holds the AppImage, the sources of the bundled software and their
-checksums. Then run in the download folder:
+Download `Quickshell_Calendar-0.1.0-x86_64.AppImage` and its `.sha256` file from
+[GitHub Releases](https://github.com/Firstp1ck/quickshell-calendar/releases). You do not
+need the large `.tar` file. It holds the sources of the bundled software. Then run in the
+download folder:
 
 ```sh
-sha256sum -c Quickshell_Calendar-0.1.0-x86_64.tar.sha256
-tar -xf Quickshell_Calendar-0.1.0-x86_64.tar
+sha256sum -c Quickshell_Calendar-0.1.0-x86_64.AppImage.sha256
 chmod +x Quickshell_Calendar-0.1.0-x86_64.AppImage
 ./Quickshell_Calendar-0.1.0-x86_64.AppImage
 ```

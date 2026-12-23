@@ -102,3 +102,48 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.remote_tag(), self.original_tag)
         self.assertFalse((self.root / "dispatch").exists())
+
+
+class PublishTest(unittest.TestCase):
+    FILES = [f"Quickshell_Calendar-{name}{end}" for name in ("0.1.0-x86_64.AppImage", "corresponding-sources.tar") for end in ("", ".sha256")]
+
+    def publish(self, state):
+        """Run the script against a gh that keeps the uploaded names. Return its result and those names."""
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for directory in ("packaging", "quickshell/calendar", "releases", "bin", "dist"):
+                (root / directory).mkdir(parents=True)
+            shutil.copyfile(REPO / "packaging/publish-release.sh", root / "packaging/publish-release.sh")
+            (root / "quickshell/calendar/version.py").write_text('__version__ = "0.1.0"\n')
+            (root / "releases/v0.1.0.md").write_text("Release notes\n")
+            for name in self.FILES[::2]:
+                (root / "dist" / name).write_text(name)
+                with (root / "dist" / f"{name}.sha256").open("w") as checksum:
+                    subprocess.run(["sha256sum", name], cwd=root / "dist", stdout=checksum, check=True, timeout=10)
+            fake = root / "bin/gh"
+            fake.write_text('''#!/bin/bash
+set -eu
+case "$1 $2" in
+    "api "*) printf '%s\\n' "$RELEASE_STATE" ;;
+    "release create"|"release upload") for each in "${@:4}"; do case $each in Quickshell*) [[ $each == *' '* ]] || { test -f "$each"; echo "$each"; } ;; esac; done > "$UPLOADED" ;;
+    "release view") cat "$UPLOADED" ;;
+    "release edit") ;;
+    *) exit 2 ;;
+esac
+''')
+            fake.chmod(0o755)
+            uploaded = root / "uploaded"
+            result = subprocess.run(["bash", "packaging/publish-release.sh", "v0.1.0", "dist"], cwd=root, capture_output=True, text=True, timeout=10,
+                                    env=dict(os.environ, PATH=str(fake.parent) + os.pathsep + os.environ["PATH"], PYTHONDONTWRITEBYTECODE="1",
+                                             RELEASE_STATE=state, UPLOADED=str(uploaded)))
+            return result, uploaded.read_text().split() if uploaded.exists() else []
+
+    def test_the_appimage_and_the_sources_are_separate_downloads(self):
+        for state in ("", "true"):
+            with self.subTest(draft=state):
+                result, uploaded = self.publish(state)
+                self.assertEqual((result.returncode, uploaded), (0, self.FILES), result.stderr)
+
+    def test_a_published_release_is_not_replaced(self):
+        result, uploaded = self.publish("false")
+        self.assertEqual((result.returncode, uploaded), (1, []))

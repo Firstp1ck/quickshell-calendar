@@ -21,9 +21,9 @@ repository.
    on `main`.
 5. Follow the workflow to its end. It checks that the tag points to the commit, builds the
    AppImage, runs the tests and both smoke tests, uploads a draft and then publishes it.
-6. Download `Quickshell_Calendar-X.Y.Z-x86_64.tar` and its `.sha256` file from the
-   release and check them. The archive holds the AppImage, the sources of the bundled
-   software and a checksum for each.
+6. Download `Quickshell_Calendar-X.Y.Z-x86_64.AppImage` and its `.sha256` file from the
+   release and check them. The release also has the sources of the bundled software in
+   `Quickshell_Calendar-corresponding-sources.tar`, with a checksum too.
 
 Pushes, pull requests and tags never start a build. The only trigger is
 `workflow_dispatch` on `main` with the input `release_tag`.

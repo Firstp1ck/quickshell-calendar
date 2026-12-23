@@ -9,23 +9,21 @@ notes="$repo/releases/$tag.md"
 test -s "$notes"
 image="Quickshell_Calendar-$version-x86_64.AppImage"
 sources=Quickshell_Calendar-corresponding-sources.tar
-bundle="Quickshell_Calendar-$version-x86_64.tar"
+files=("$image" "$image.sha256" "$sources" "$sources.sha256")
 cd "$dist"
 sha256sum --check "$image.sha256" "$sources.sha256"
-tar -cf "$bundle" "$image" "$image.sha256" "$sources" "$sources.sha256"
-sha256sum "$bundle" > "$bundle.sha256"
 # Fail before uploading rather than exceed GitHub's per-asset limit.
-[[ $(stat -c %s "$bundle") -lt 2147483648 ]]
+[[ $(stat -c %s "$sources") -lt 2147483648 ]]
 existing=$(gh api --paginate 'repos/{owner}/{repo}/releases' --jq ".[] | select(.tag_name == \"$tag\") | .draft")
 if [[ -n $existing ]]; then
     [[ $existing == true ]] || { echo 'Refusing to replace a published release' >&2; exit 1; }
-    gh release upload "$tag" "$bundle" "$bundle.sha256" --clobber
+    gh release upload "$tag" "${files[@]}" --clobber
 else
-    gh release create "$tag" "$bundle" "$bundle.sha256" --verify-tag --draft \
+    gh release create "$tag" "${files[@]}" --verify-tag --draft \
         --title "Quickshell Calendar $version" --notes-file "$notes"
 fi
 gh release view "$tag" --json assets --jq '.assets[].name' > release-assets.txt
-for expected in "$bundle" "$bundle.sha256"; do
+for expected in "${files[@]}"; do
     grep -Fx -- "$expected" release-assets.txt > /dev/null
 done
 rm release-assets.txt
