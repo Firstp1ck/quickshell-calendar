@@ -11,7 +11,7 @@ import subprocess
 import sys
 import agenda
 import config
-from deployment import REMINDERS, TIMER, DeploymentError, install_app, open_edits, uninstall_and_purge, uninstall_app
+from deployment import REMINDERS, TIMER, DeploymentError, edits_note, install_app, open_edits, uninstall_and_purge, uninstall_app
 from goa import Goa, GoaError
 from hostenv import CertificateError, certificate_bundle, host_environment
 from locks import Busy, ReadLock
@@ -152,8 +152,8 @@ def main():
         waiting = open_edits(data_folder())
         problems = uninstall_app()
         print("Removed Quickshell Calendar. Settings and stored calendars were kept.")
-        if waiting:
-            problems.append(f"Unsent edits: {waiting}. They are sent only after the calendar is installed again.")
+        if waiting != 0:
+            problems.append(f"{edits_note(waiting)} Edits are sent only after the calendar is installed again.")
     else:
         open_window("shell.qml" if arguments.scratchpad else "window.qml")
     for problem in problems:

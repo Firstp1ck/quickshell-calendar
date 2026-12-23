@@ -1,7 +1,9 @@
+import contextlib
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tomllib
@@ -73,6 +75,22 @@ class OptionTest(LauncherCase):
             self.assertEqual(len(store.edits()), 1)
 
 
+    def test_uninstall_counts_edits_of_an_earlier_version_or_says_it_cannot(self):
+        self.program("systemctl", "")
+        for prepare, note in (("DROP TABLE reminded; PRAGMA user_version = 1", "Unsent edits: 1."),
+                              ("PRAGMA user_version = 99", "It is not known whether edits are waiting.")):
+            with self.subTest(note):
+                self.assertEqual(self.run_launcher("--install").returncode, 0)
+                if not (self.folder / "calendar.sqlite3").exists():
+                    self.seed()
+                    self.create(1, new_event("2026-03-10T11:00:00Z", "2026-03-10T12:00:00Z"))
+                with contextlib.closing(sqlite3.connect(self.folder / "calendar.sqlite3")) as database:
+                    database.executescript(prepare)
+                result = self.run_launcher("--uninstall")
+                self.assertEqual(result.returncode, 0)
+                self.assertIn(note, result.stderr)
+
+
 class SyncTest(LauncherCase):
     def test_one_pass_reads_and_a_second_one_ends_at_once(self):
         fake = self.enterContext(FakeProvider())
@@ -127,18 +145,28 @@ class DiagnoseTest(LauncherCase):
         self.assertEqual(json.loads(result.stdout)["database"], {"state": "unusable", "error": "DatabaseError"})
 
 
-class SampleTest(unittest.TestCase):
+class SampleTest(OutsideCase):
+    def test_waybar_starts_the_program_in_any_home(self):
+        module = json.loads((ROOT / "waybar/config.jsonc").read_text())["custom/calendar"]
+        home = self.home / "my $HOME 50% x"
+        program = home / ".local/bin/quickshell-calendar"
+        program.parent.mkdir(parents=True)
+        program.write_text('#!/bin/sh\necho "$@"\n')
+        program.chmod(0o755)
+        result = subprocess.run(["/bin/sh", "-c", module["exec"]], env={"HOME": str(home)}, capture_output=True, text=True, timeout=10)
+        self.assertEqual((result.stdout, result.stderr), ("--waybar\n", ""))
+
     def test_waybar(self):
         module = json.loads((ROOT / "waybar/config.jsonc").read_text())["custom/calendar"]
-        self.assertEqual((module["exec"], module["return-type"]), ("$HOME/.local/bin/quickshell-calendar --waybar", "json"))
+        self.assertEqual((module["exec"], module["return-type"]), ('"$HOME/.local/bin/quickshell-calendar" --waybar', "json"))
         # Escaping would show the markup of the timeline as text.
         self.assertFalse(module.get("escape", False))
         items = {item.get("id"): item.findtext("property") for item in
                  ET.parse(ROOT / "waybar/calendar_menu.xml").iter("object") if item.get("class") == "GtkMenuItem"}
         self.assertEqual(items, {"calendar": "Calendar", "timer": "Timer", "timestop": "Timestop"})
         self.assertEqual(module["menu-actions"].keys(), items.keys())
-        for command in (module["exec"], module["on-click"], *module["menu-actions"].values()):
-            subprocess.run(["sh", "-n", "-c", command], check=True, timeout=10)
+        for command in (module["on-click"], *module["menu-actions"].values()):
+            subprocess.run(["/bin/sh", "-n", "-c", command], check=True, timeout=10)
 
     def test_scratchpad_and_window_rules_name_the_classes_of_the_windows(self):
         pad = tomllib.loads((ROOT / "pypr/config.toml").read_text())["scratchpads"]["calendar"]
@@ -153,7 +181,7 @@ class SampleTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("luac"), "needs luac")
     def test_hyprland_rules_are_valid_lua(self):
-        subprocess.run(["luac", "-p", str(ROOT / "hypr/calendar.lua")], check=True, timeout=10)
+        subprocess.run([shutil.which("luac", path=os.defpath), "-p", str(ROOT / "hypr/calendar.lua")], check=True, timeout=10)
 
 
 if __name__ == "__main__":

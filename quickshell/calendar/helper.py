@@ -14,7 +14,7 @@ import time
 import config
 from goa import Goa, GoaError
 from hostenv import host_environment
-from locks import Busy, ReadLock, SendLock
+from locks import Busy, ReadLock, SendLock, WindowLock
 import model
 from store import Refused, Store, StoreError, choices, data_folder, prepare_folder
 from sync import ADDRESSES, Sync
@@ -24,6 +24,7 @@ WORKERS = 4
 MAX_LINE = 1_000_000
 MAX_RANGE_DAYS = 370
 SEND_LOCK_SECONDS = 15
+WINDOW_LOCK_SECONDS = 5
 # A month older than this is read again when the window shows it.
 FRESH_SECONDS = 120
 CHECK_SECONDS = 1
@@ -390,7 +391,9 @@ def serve(helper, stream):
 
 
 def main():
-    serve(Helper(data_folder(), Goa(), sys.stdout.buffer, ADDRESSES), sys.stdin.buffer)
+    folder = prepare_folder(data_folder())
+    with WindowLock(folder, WINDOW_LOCK_SECONDS, shared=True):
+        serve(Helper(folder, Goa(), sys.stdout.buffer, ADDRESSES), sys.stdin.buffer)
 
 
 if __name__ == "__main__":

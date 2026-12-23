@@ -14,6 +14,8 @@ class Busy(RuntimeError):
 class FileLock:
     """Hold one lock file while the context is open. Raise Busy when `wait` seconds were not enough."""
 
+    mode = fcntl.LOCK_EX
+
     def __init__(self, path, wait=0):
         self.path = Path(path)
         self.wait = wait
@@ -28,21 +30,28 @@ class FileLock:
     def __enter__(self):
         if self.held:
             raise Busy(f"{self.path.name} is already held")
-        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
         deadline = time.monotonic() + self.wait
+        while not self._try():
+            if time.monotonic() >= deadline:
+                raise Busy(f"{self.path.name} is held by another process")
+            time.sleep(RETRY_SECONDS)
+        return self
+
+    def _try(self):
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        locked = False
         try:
-            while True:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    self._fd, self._pid = fd, os.getpid()
-                    return self
-                except BlockingIOError:
-                    if time.monotonic() >= deadline:
-                        raise Busy(f"{self.path.name} is held by another process") from None
-                    time.sleep(RETRY_SECONDS)
-        except BaseException:
-            os.close(fd)
-            raise
+            fcntl.flock(fd, self.mode | fcntl.LOCK_NB)
+            # Deleting the stored data also deletes the lock files, and a lock on a deleted file excludes nobody.
+            locked = os.path.samestat(os.fstat(fd), os.stat(self.path))
+        except (BlockingIOError, FileNotFoundError):
+            pass
+        finally:
+            if not locked:
+                os.close(fd)
+        if locked:
+            self._fd, self._pid = fd, os.getpid()
+        return locked
 
     def __exit__(self, *_):
         os.close(self._fd)
@@ -68,3 +77,12 @@ class AccountsLock(FileLock):
 
     def __init__(self, folder, wait=0):
         super().__init__(Path(folder) / "accounts.lock", wait)
+
+
+class WindowLock(FileLock):
+    """Shared by every open window for its whole life. Deleting the stored data needs it alone."""
+
+    def __init__(self, folder, wait=0, shared=False):
+        super().__init__(Path(folder) / "window.lock", wait)
+        if shared:
+            self.mode = fcntl.LOCK_SH

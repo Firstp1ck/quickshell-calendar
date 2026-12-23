@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from outside import OutsideCase, ROOT, Store, new_event
 import config
 import deployment
+from locks import Busy, WindowLock
 from deployment import REMINDERS, SYNC, TIMER, DeploymentError, install_app, uninstall_and_purge, uninstall_app
 
 FAKE_SYSTEMCTL = """import json, sys
@@ -58,7 +59,7 @@ class InstallTest(DeploymentCase):
         self.assertEqual((version.stdout, version.stderr), ("0.1.0\n", ""))
         # The installed program has everything the source folder has.
         source = {path.name for path in (ROOT / "quickshell/calendar").iterdir() if path.is_file()}
-        self.assertEqual({path.name for path in self.app.iterdir() if path.is_file()}, source)
+        self.assertEqual({path.name for path in self.app.iterdir() if path.is_file()} - {".quickshell-calendar"}, source)
 
         (self.app / "from_an_old_version.py").touch()
         self.seed()
@@ -82,13 +83,31 @@ class InstallTest(DeploymentCase):
         (self.home / "bin/broken").touch()
         problem, = install_app()
         self.assertIn("no user session", problem)
+        # systemd may look elsewhere when a folder was set only in the shell.
+        self.assertIn(str(self.home / "config/systemd/user"), problem)
         self.assertTrue(self.command.exists())
-        self.assertEqual(len(uninstall_app()), 2)
+
+    def test_uninstall_can_be_repeated_when_the_services_did_not_stop(self):
+        install_app()
+        before = self.files()
+        (self.home / "bin/broken").touch()
+        for remove in (uninstall_app, uninstall_and_purge):
+            with self.assertRaisesRegex(DeploymentError, "Nothing was removed.*no user session"):
+                remove()
+            self.assertEqual(before - self.files(), set())
+        (self.home / "bin/broken").unlink()
+        self.assertEqual(uninstall_app(), [])
+        self.assertFalse(self.command.exists())
+
+    def test_uninstall_goes_on_without_systemctl(self):
+        install_app()
+        (self.home / "bin/systemctl").unlink()
+        self.assertIn("systemctl is missing", uninstall_app()[0])
         self.assertEqual(self.files(), set())
 
     def test_files_of_others_are_never_replaced(self):
         data, config_home = self.home / "data", self.home / "config"
-        places = [self.command, data / "applications/quickshell-calendar.desktop", config_home / "systemd/user" / TIMER,
+        places = [self.command, data / "applications/quickshell-calendar.desktop", config_home / "systemd/user" / TIMER, self.folder / ".installed",
                   data / "icons/hicolor/scalable/apps/quickshell-calendar.svg", self.app]
         for path in places:
             for kind in ("file", "link"):
@@ -102,6 +121,29 @@ class InstallTest(DeploymentCase):
                         install_app()
                     self.assertEqual((self.files(), path.read_text(), self.calls()), (before, "mine", []))
                     path.unlink()
+
+    def test_folders_of_others_are_never_removed(self):
+        backup = self.folder / ".app-my-backup/note"
+        backup.parent.mkdir(parents=True)
+        backup.write_text("mine")
+        install_app()
+        shutil.rmtree(self.app)
+        self.app.mkdir()
+        (self.app / "note").write_text("mine")
+        with self.assertRaisesRegex(DeploymentError, "belongs to something else"):
+            install_app()
+        problem, = uninstall_app()
+        self.assertIn(str(self.app), problem)
+        self.assertEqual((backup.read_text(), (self.app / "note").read_text()), ("mine", "mine"))
+        self.assertFalse(self.command.exists())
+
+    def test_leftovers_of_an_interrupted_install_are_removed(self):
+        with patch.object(deployment.shutil, "copy2", side_effect=KeyboardInterrupt), \
+                patch.object(deployment.shutil, "rmtree"), self.assertRaises(KeyboardInterrupt):
+            install_app()
+        self.assertEqual(len(list(self.folder.glob(".app-*"))), 1)
+        install_app()
+        self.assertEqual(list(self.folder.glob(".app-*")), [])
 
     def test_uninstall_leaves_files_that_were_replaced_since(self):
         install_app()
@@ -162,16 +204,41 @@ class PurgeTest(DeploymentCase):
             uninstall_and_purge()
         self.assertTrue(self.command.exists())
 
-    def test_an_edit_saved_during_the_uninstall_is_kept(self):
+    def test_purge_refuses_while_a_window_is_open(self):
         install_app()
         self.seed()
-
-        def uninstall():
-            self.add_edit()
-            return []
-        with patch.object(deployment, "uninstall_app", uninstall), self.assertRaisesRegex(DeploymentError, "Unsent edits: 1"):
-            uninstall_and_purge()
+        self.calls()
+        helper = subprocess.Popen([sys.executable, str(ROOT / "quickshell/calendar/helper.py")], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.addCleanup(helper.communicate, timeout=10)
+        self.addCleanup(helper.kill)
+        helper.stdin.write(b'{"id": 1, "request": "settings"}\n')
+        helper.stdin.flush()
+        self.assertIn(b'"reply":1', helper.stdout.readline())
+        for force in (False, True):
+            with self.assertRaisesRegex(DeploymentError, "Close the calendar"):
+                uninstall_and_purge(force)
+        self.assertEqual(self.calls(), [])
         self.assertTrue((self.folder / "calendar.sqlite3").exists())
+        helper.stdin.close()
+        helper.wait(timeout=10)
+        self.assertEqual(uninstall_and_purge(), [])
+        self.assertFalse(self.folder.exists())
+
+    def test_no_window_can_start_until_the_files_are_gone(self):
+        install_app()
+        self.seed()
+        unlink, tried = Path.unlink, []
+
+        def unlink_with_a_window(path, **options):
+            if path.name == "calendar.sqlite3":
+                with self.assertRaises(Busy):
+                    WindowLock(self.folder, shared=True).__enter__()
+                tried.append(path)
+            unlink(path, **options)
+        with patch.object(Path, "unlink", unlink_with_a_window):
+            uninstall_and_purge()
+        self.assertEqual(len(tried), 1)
 
     def test_purge_after_an_earlier_uninstall_keeps_unknown_files(self):
         install_app()

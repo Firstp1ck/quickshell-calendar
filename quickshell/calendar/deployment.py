@@ -11,7 +11,7 @@ import sys
 import tempfile
 import config
 from hostenv import host_environment
-from locks import ReadLock, SendLock
+from locks import Busy, ReadLock, SendLock, WindowLock
 from store import DATABASE, ReadOnlyStore, StoreError, data_folder, prepare_folder
 
 MARKER = "# Managed by Quickshell Calendar\n"
@@ -19,12 +19,18 @@ SHELL_MARKER = "#!/bin/sh\n" + MARKER
 SYNC, TIMER, REMINDERS = ("quickshell-calendar-sync.service", "quickshell-calendar-sync.timer",
                           "quickshell-calendar-reminders.service")
 PROGRAM_FILES = (".py", ".qml", ".js", ".svg")
-DATA_FILES = (DATABASE, DATABASE + "-wal", DATABASE + "-shm", "accounts.lock", "read.lock", "send.lock")
+DATA_FILES = (DATABASE, DATABASE + "-wal", DATABASE + "-shm", "accounts.lock", "read.lock", "send.lock", "window.lock")
+# This file in a folder says that the whole folder may be removed.
+FOLDER_MARKER = ".quickshell-calendar"
 SYSTEMCTL_SECONDS = 30
 LOCK_SECONDS = 10
 
 
 class DeploymentError(RuntimeError):
+    pass
+
+
+class SystemctlMissing(DeploymentError):
     pass
 
 
@@ -60,6 +66,20 @@ def _write(target, content, mode=0o644):
 
 def _owned(path, marker=MARKER):
     return path.is_file() and not path.is_symlink() and path.read_bytes().startswith(marker.encode())
+
+
+def _owned_folder(path):
+    return path.is_dir() and not path.is_symlink() and _owned(path / FOLDER_MARKER)
+
+
+def _staging(root):
+    """A new folder of our own, after removing those an interrupted run left behind."""
+    for left in root.glob(".app-*"):
+        if _owned_folder(left):
+            shutil.rmtree(left)
+    staged = Path(tempfile.mkdtemp(prefix=".app-", dir=root))
+    _write(staged / FOLDER_MARKER, MARKER)
+    return staged
 
 
 def _exists(path):
@@ -136,7 +156,7 @@ def systemctl(*arguments):
         subprocess.run(["systemctl", "--user", *arguments], check=True, env=host_environment(), timeout=SYSTEMCTL_SECONDS,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     except FileNotFoundError:
-        raise DeploymentError("systemctl is missing.") from None
+        raise SystemctlMissing("systemctl is missing.") from None
     except subprocess.TimeoutExpired:
         raise DeploymentError(f"systemctl {arguments[0]} did not answer in time.") from None
     except subprocess.CalledProcessError as exc:
@@ -159,10 +179,12 @@ def install_app():
     files = units()
     # Everything is checked before the first change.
     manifest = _manifest()
-    for path, marker in ((entry_path(), MARKER), (command_path(), SHELL_MARKER), *((unit_path(name), MARKER) for name in files)):
+    ours = {root / ".installed": MARKER, entry_path(): MARKER, command_path(): SHELL_MARKER,
+            **{unit_path(name): MARKER for name in files}}
+    for path, marker in ours.items():
         if _exists(path) and not _owned(path, marker):
             raise DeploymentError(f"This file belongs to something else and is not replaced: {path}")
-    if _exists(root / "app") and (manifest is None or (root / "app").is_symlink()):
+    if _exists(root / "app") and not _owned_folder(root / "app"):
         raise DeploymentError(f"This folder belongs to something else and is not replaced: {root / 'app'}")
     image = (source / "icon.svg").read_bytes()
     icon = icon_path()
@@ -197,7 +219,8 @@ StartupWMClass=quickshell.calendar.window
         systemctl("enable", REMINDERS)
         systemctl("restart", REMINDERS)
     except DeploymentError as exc:
-        problems.append(f"Background sync or reminders are not running. {exc}")
+        # A folder set only in the shell is unknown to systemd, so the note says where the units are.
+        problems.append(f"Background sync or reminders are not running. Their units are in {unit_path(TIMER).parent}. {exc}")
     return problems
 
 
@@ -207,9 +230,7 @@ def _install_program(root, source):
     command = [str(target / "AppRun")] if bundle else [sys.executable, str(target / "launcher.py")]
     if target in (source, bundle and Path(bundle).resolve()):
         return command
-    for left in root.glob(".app-*"):
-        shutil.rmtree(left)
-    staged = Path(tempfile.mkdtemp(prefix=".app-", dir=root))
+    staged = _staging(root)
     try:
         if bundle:
             shutil.copytree(bundle, staged / "new", symlinks=True)
@@ -218,6 +239,7 @@ def _install_program(root, source):
             for path in source.iterdir():
                 if path.is_file() and path.suffix in PROGRAM_FILES:
                     shutil.copy2(path, staged / "new" / path.name)
+        _write(staged / "new" / FOLDER_MARKER, MARKER)
         if target.exists():
             target.rename(staged / "old")
         (staged / "new").rename(target)
@@ -231,10 +253,14 @@ def open_edits(folder):
     if not (folder / DATABASE).exists():
         return 0
     try:
-        with ReadOnlyStore(folder) as store:
+        with ReadOnlyStore(folder, earlier=True) as store:
             return sum(store.edit_counts().values())
     except (StoreError, sqlite3.Error):
         return None
+
+
+def edits_note(count):
+    return "It is not known whether edits are waiting." if count is None else f"Unsent edits: {count}."
 
 
 def uninstall_app():
@@ -247,8 +273,10 @@ def uninstall_app():
     if names:
         try:
             systemctl("disable", "--now", *names)
-        except DeploymentError as exc:
+        except SystemctlMissing as exc:
             problems.append(f"The background programs may still be running. {exc}")
+        except DeploymentError as exc:
+            raise DeploymentError(f"Nothing was removed, because the background programs did not stop. Try again later. {exc}") from None
         for name in names:
             unit_path(name).unlink()
         try:
@@ -261,26 +289,33 @@ def uninstall_app():
     icon = icon_path()
     if icon.is_file() and not icon.is_symlink() and _digest(icon.read_bytes()) in manifest["icons"]:
         icon.unlink()
-    for path in (*data_folder().glob(".app-*"), data_folder() / "app"):
-        if path.is_dir():
-            shutil.rmtree(path)
+    # Moved first, because an interrupted removal could take the marker and leave the rest.
+    staged, program = _staging(data_folder()), data_folder() / "app"
+    if _owned_folder(program):
+        program.rename(staged / "old")
+    elif _exists(program):
+        problems.append(f"This folder belongs to something else and was kept: {program}")
+    shutil.rmtree(staged)
     (data_folder() / ".installed").unlink()
     return problems
 
 
 def uninstall_and_purge(force=False):
-    """Remove the program and the stored calendars. Refuse while edits are waiting, unless forced."""
+    """Remove the program and the stored calendars. Refuse while a window is open, or edits are waiting unless forced."""
     folder = data_folder()
     if not folder.is_dir():
         raise DeploymentError(f"There is no data in {folder}.")
-    # Nobody can send or read while the locks are held.
-    with SendLock(folder, LOCK_SECONDS), ReadLock(folder, LOCK_SECONDS):
+    window = WindowLock(folder)
+    try:
+        window.__enter__()
+    except Busy:
+        raise DeploymentError("Close the calendar first, also when it is a hidden scratchpad. Nothing was removed.") from None
+    # Only a window can save edits, and none can start while its lock is held.
+    try:
         _refuse_open_edits(folder, force)
-        problems = uninstall_app() if _manifest() is not None else []
-        # The window may have stored one more edit meanwhile.
-        _refuse_open_edits(folder, force)
-        for name in DATA_FILES:
-            (folder / name).unlink(missing_ok=True)
+        problems = _purge(folder)
+    finally:
+        window.__exit__()
     try:
         folder.rmdir()
     except OSError:
@@ -288,8 +323,15 @@ def uninstall_and_purge(force=False):
     return problems
 
 
+def _purge(folder):
+    with SendLock(folder, LOCK_SECONDS), ReadLock(folder, LOCK_SECONDS):
+        problems = uninstall_app() if _manifest() is not None else []
+        for name in DATA_FILES:
+            (folder / name).unlink(missing_ok=True)
+    return problems
+
+
 def _refuse_open_edits(folder, force):
     count = open_edits(folder)
     if count != 0 and not force:
-        what = "It is not known whether edits are waiting." if count is None else f"Unsent edits: {count}."
-        raise DeploymentError(f"{what} No stored calendar was deleted. Add --force to delete everything.")
+        raise DeploymentError(f"{edits_note(count)} Nothing was removed. Add --force to delete everything.")
