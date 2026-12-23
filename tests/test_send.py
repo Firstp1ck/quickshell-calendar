@@ -113,13 +113,14 @@ class SendCase(SyncCase):
         operation_id = self.next_id()
         with self.store() as store:
             seen = event_reply(series or store.find(key), ZONE)
-            store.queue_update(operation_id, key, seen, {**seen, **changes}, ZONE, series)
+            store.queue_update(operation_id, key, seen, {**seen, **changes}, ZONE, "series" if series else "event", series)
         return operation_id
 
     def delete(self, key, series=None):
         operation_id = self.next_id()
         with self.store() as store:
-            store.queue_delete(operation_id, key, event_reply(series or store.find(key), ZONE), ZONE, series)
+            store.queue_delete(operation_id, key, event_reply(series or store.find(key), ZONE), ZONE,
+                               "series" if series else "event", series)
         return operation_id
 
     def load_series(self, provider, series_id):

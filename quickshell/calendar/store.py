@@ -715,23 +715,22 @@ class Store:
             self._insert(operation_id, operation_id, place, operation="create", create_id=operation_id, wanted=wanted)
             return operation_id
 
-    def queue_update(self, operation_id, key, seen, fields, zone, series=None):
+    def queue_update(self, operation_id, key, seen, fields, zone, scope="event", series=None):
         """Store what the user changed between `seen`, the event object they opened, and `fields`. Return the key.
 
-        For a whole series, `series` is the series as loaded, with its `key` and `calendar_id`.
+        For a whole series without an open edit, `series` is the series as loaded, with its `key` and `calendar_id`.
         """
         with self._write():
             if known := self.accepted(operation_id):
                 return known
             key = self._follow(key)
-            entry = self._entry_at(key)
+            entry = self._edit_of_scope(key, scope, seen)
             if entry and (entry["operation"] == "delete" or entry["then_delete"]):
                 raise Refused("pending_delete", "This event is waiting to be deleted. Discard that first.")
             if entry and entry["state"] == "conflict":
                 raise Refused("conflict_open", "Choose a version of this event first.")
-            base = self._over(entry) if entry else self._opened(key, seen, zone, series)
-            whole = series or entry and entry["scope"] == "series"
-            changed = (model.series_changes if whole else model.changes)(base, seen, fields, zone)
+            base = self._over(entry) if entry else self._opened(key, seen, zone, scope, series)
+            changed = (model.series_changes if scope == "series" else model.changes)(base, seen, fields, zone)
             if "repeat" in changed and not (entry and entry["operation"] == "create" and entry["sent"] is None):
                 raise Refused("repeat_fixed", "The repeat rule of an existing event cannot be changed.")
             if entry:
@@ -740,7 +739,7 @@ class Store:
             if entry:
                 self._merge(entry, changed)
             elif changed:
-                self._open(operation_id, key, base, "series" if series else "event", "update", changed)
+                self._open(operation_id, key, base, scope, "update", changed)
             return key
 
     def _merge(self, entry, changed):
@@ -765,19 +764,19 @@ class Store:
         entry = self._move(entry, entry["account_id"], target, series)
         return self._update(entry, state="waiting", code=None, message=None)
 
-    def queue_delete(self, operation_id, key, seen, zone, series=None):
+    def queue_delete(self, operation_id, key, seen, zone, scope="event", series=None):
         """Store a delete. A new event that was never sent just goes away. Return the event's key."""
         with self._write():
             if known := self.accepted(operation_id):
                 return known
             key = self._follow(key)
-            entry = self._entry_at(key)
+            entry = self._edit_of_scope(key, scope, seen)
             if entry and entry["state"] == "conflict":
                 raise Refused("conflict_open", "Choose a version of this event first.")
             if entry is None:
-                base = self._opened(key, seen, zone, series)
+                base = self._opened(key, seen, zone, scope, series)
                 self._accept(operation_id, key)
-                self._open(operation_id, key, base, "series" if series else "event", "delete", None)
+                self._open(operation_id, key, base, scope, "delete", None)
                 return key
             self._accept(operation_id, key)
             self._outdate_reads(entry)
@@ -790,12 +789,47 @@ class Store:
                                        else {"operation": "delete", "wanted": None}))
             return key
 
-    def _opened(self, key, seen, zone, series):
+    def has_edit(self, key):
+        return self._entry_at(self._follow(key)) is not None
+
+    def _edit_of_scope(self, key, scope, seen):
+        """The open edit with this key, or None. A request for one date never changes the edit of a whole series."""
+        entry = self._entry_at(key)
+        if entry and entry["scope"] != scope:
+            if seen.get("version") == "":
+                raise Refused("changed_again", "The new series was saved in the meantime. Open one of its dates again.")
+            raise Refused("bad_request", "The open edit of this event has another scope.")
+        return entry
+
+    def check_available(self, calendar_id):
+        """Refuse when nothing can be known about the events of a calendar, so that none is taken for deleted."""
+        calendar = self._one("SELECT state FROM calendar JOIN account ON account.id = account_id WHERE calendar.id = ?",
+                             calendar_id)
+        if calendar is None or calendar["state"] != "active":
+            raise Refused("account_inactive", "The account or calendar of this event is not available.")
+
+    def _check_deleted(self, seen):
+        """Refuse a missing event as deleted only when its calendar was read since for the days it was shown on."""
+        calendar_id = seen.get("calendar")
+        if not isinstance(calendar_id, str):
+            raise model.Invalid(None, "The opened event is incomplete.")
+        self.check_available(calendar_id)
+        first, last = (model.read_day(seen.get(name), name) for name in ("start_date", "end_date"))
+        months = model.months_between(first.isoformat(), (last + model.DAY).isoformat())
+        if not any(row["month"] in months for row in
+                   self._all("SELECT month FROM coverage WHERE calendar_id = ?", calendar_id)):
+            raise Refused("busy", "This calendar is being read again. Try again in a moment.")
+        raise Refused("not_found", "This event no longer exists.")
+
+    def _opened(self, key, seen, zone, scope, series):
         """The event the user opened, with the version they saw, never a newer one they did not see."""
         version = seen.get("version") if isinstance(seen, dict) else None
         if not isinstance(version, str):
             raise model.Invalid(None, "The opened event is incomplete.")
-        if series:
+        if scope == "series":
+            if series is None:
+                raise Refused("changed_again", "The series changed. Open it again.")
+            self.check_available(series["calendar_id"])
             if series["version"] != version:
                 raise Refused("changed_again", "The series changed. Open it again.")
             return series
@@ -805,7 +839,7 @@ class Store:
             raise Refused("changed_again", "The new series was saved in the meantime. Open one of its dates again.")
         row = self._one(self._EVENTS + " WHERE key = ?", key)
         if row is None:
-            raise Refused("not_found", "This event no longer exists.")
+            self._check_deleted(seen)
         stored = self._event(row)
         if version == stored["version"]:
             return stored

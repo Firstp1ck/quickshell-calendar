@@ -123,10 +123,10 @@ class StoreCase(unittest.TestCase):
         seen = event_reply(event, ZONE)
         fields = {**seen, **{name: changed[name] for name in (*model.TEXTS, "repeat", "reminders") if name in changed},
                   **(model.local_times(changed, ZONE) if "starts" in changed else {})}
-        return self.store.queue_update(operation_id, event["key"], seen, fields, ZONE, event if scope == "series" else None)
+        return self.store.queue_update(operation_id, event["key"], seen, fields, ZONE, scope, event if scope == "series" else None)
 
     def delete(self, operation_id, event, scope="event"):
-        return self.store.queue_delete(operation_id, event["key"], event_reply(event, ZONE), ZONE,
+        return self.store.queue_delete(operation_id, event["key"], event_reply(event, ZONE), ZONE, scope,
                                        event if scope == "series" else None)
 
     def settle(self, result, operation_id, *arguments, **more):
@@ -293,8 +293,8 @@ class AccountTest(StoreCase):
         opened = self.find()
         self.add_account(TIM)
         self.read(MARCH, event(title="Tim's"), calendar=model.key(account_id(TIM), "home"))
-        self.refused("not_found", self.delete, operation(1), opened)
-        self.refused("not_found", self.update, operation(2), opened, {"title": "Brunch"})
+        self.refused("account_inactive", self.delete, operation(1), opened)
+        self.refused("account_inactive", self.update, operation(2), opened, {"title": "Brunch"})
         self.assertEqual((self.store.edits(), self.titles()), ([], ["Tim's"]))
 
     def test_a_claimed_edit_stays_with_its_account_when_the_identity_changes(self):
@@ -1092,7 +1092,7 @@ class SeriesTest(StoreCase):
     def test_an_opened_series_that_changed_since_is_refused(self):
         seen = event_reply(self.series, ZONE)
         self.refused("changed_again", self.store.queue_update, operation(1), self.series["key"], seen,
-                     {**seen, "title": "All"}, ZONE, {**self.series, "version": "s2"})
+                     {**seen, "title": "All"}, ZONE, "series", {**self.series, "version": "s2"})
 
     def test_edits_that_would_exclude_each_other_stay_apart_in_an_added_again_account(self):
         self.update(operation(2), self.find("team-03-02"), {"title": "Kickoff"})
@@ -1161,8 +1161,11 @@ class SeriesTest(StoreCase):
         self.store.queue_create(operation(1), HOME, wanted(repeat={"every": "week", "until": None}))
         self.send()
         self.refused("repeat_fixed", self.update, operation(2), self.store.find(operation(1)), {"repeat": None})
-        self.update(operation(3), self.store.find(operation(1)), {"title": "Long hike"})
+        draft = self.store.find(operation(1))
+        self.update(operation(3), draft, {"title": "Long hike"})
         self.settle("finish", operation(1), event("hikes", title="Hike"))
+        self.refused("changed_again", self.update, operation(4), draft, {"title": "Short hike"})
+        self.refused("changed_again", self.delete, operation(4), draft)
         self.assertEqual((self.entry()["scope"], self.entry()["wanted"]), ("series", {"title": "Long hike"}))
         self.assertIn((HOME, MARCH), self.store.unread([MARCH]))
 

@@ -289,7 +289,7 @@ class Helper:
             else:
                 key, seen = self._value(request, "key", str), self._value(request, "seen", dict)
                 key = store.accepted(operation_id) or store.queue_update(
-                    operation_id, key, seen, fields, zone, self._loaded(store, key, seen) if scope == "series" else None)
+                    operation_id, key, seen, fields, zone, scope, self._loaded(store, key, seen, scope))
         return self._queued(key)
 
     def delete_event(self, request):
@@ -297,7 +297,7 @@ class Helper:
         key, seen = self._value(request, "key", str), self._value(request, "seen", dict)
         with Store(self.folder) as store:
             key = store.accepted(operation_id) or store.queue_delete(
-                operation_id, key, seen, model.local_zone(), self._loaded(store, key, seen) if scope == "series" else None)
+                operation_id, key, seen, model.local_zone(), scope, self._loaded(store, key, seen, scope))
         return self._queued(key)
 
     def _queued(self, key):
@@ -336,11 +336,17 @@ class Helper:
             raise RequestError("series_view_only", "This series uses a time zone of its own and can only be changed in the browser.")
         return series
 
-    def _loaded(self, store, key, seen):
-        """The series the user opened. After a restart of the helper it is known only as `seen`, so it is read again."""
+    def _loaded(self, store, key, seen, scope):
+        """The series the user opened, or None for one date or when there already is an open edit.
+
+        After a restart of the helper the series is known only as `seen`, so it is read again.
+        """
+        if scope == "event" or store.has_edit(key):
+            return None
         if key not in self.series:
             date = store.date_of_series(key)
             if date is None:
+                store.check_available(self._value(seen, "calendar", str))
                 raise RequestError("changed_again", "The series is not known any more. Open it again.")
             self.load_series({"key": date})
         return self.series[key]

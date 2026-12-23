@@ -26,17 +26,17 @@ A failed request answers `{"reply", "ok": false, "code", "message"}`. `message` 
 
 | Code | Meaning | Wave |
 | --- | --- | --- |
-| `bad_request` | Not JSON, or a field is missing or has the wrong type | 1 |
+| `bad_request` | Not JSON, a field is missing or has the wrong type, or the `scope` is not the one of the open edit | 1 |
 | `unknown_request` | The helper does not know this `request` | 1 |
 | `invalid` | A date, time or text cannot be used; see `field` | 1 |
 | `not_found` | The event, calendar, account or conflict no longer exists | 1 |
-| `busy` | An edit is being sent, or another process is reading the accounts; try again in a moment | 1 |
+| `busy` | An edit is being sent, another process is reading the accounts, or the calendar of an opened event was not read again yet; try again in a moment | 1 |
 | `settings_changed` | The settings file changed since it was read; ask for `settings` again | 1 |
 | `database` | The database cannot be used, for example because a newer version wrote it | 1 |
 | `internal` | An unexpected error | 1 |
 | `bad_link` | The event has no link that may be opened | 2a |
 | `view_only` | The event, its notes or its calendar cannot be changed | 3 |
-| `account_inactive` | The account of the calendar is switched off | 3 |
+| `account_inactive` | The account of the calendar is switched off, signed out or removed, or the calendar of an opened event is no longer available | 3 |
 | `conflict_open` | The user has to choose a version of this event first | 3 |
 | `pending_delete` | The event is waiting to be deleted; discard that first | 3 |
 | `series_busy` | A whole-series edit and any other open edit of that series exclude each other. Two different single dates can both have an open edit. | 3 |
@@ -185,11 +185,13 @@ Changed `reminders` are refused with `invalid` and the field `reminders` when th
 
 Reply: `key`. The edit is stored when the reply arrives; sending follows by itself, and its result arrives as `changed`. With `scope` `series`, `start_date`, `end_date`, `all_day` and `repeat` must stay as they were.
 
-`not_found` means the event was deleted elsewhere while the editor was open. The draft can be saved as a new event with `key` null and a new `operation_id`.
+When the event has an open edit, `scope` has to be the `scope` in its `edit`. Any other one is refused with `bad_request`, so that a request for one date never changes the edit of the whole series. An open edit with the `scope` `series` is saved or deleted with the event object from `accounts` as `seen`, without `load_series` and without a connection. A new repeating event has the `scope` `event` until the provider confirmed it; if that happened while the editor was open, the reply is `changed_again`.
+
+`not_found` means the event was deleted elsewhere while the editor was open. The draft can be saved as a new event with `key` null and a new `operation_id`. An event that is only not stored is never called deleted, because a new event would then be a copy: `account_inactive` means its account or calendar is not available, and `busy` that the account was switched on again but the days of the event were not read yet. Keep the draft in both cases.
 
 ### `delete_event` (wave 3)
 
-Fields: `operation_id`, `key`, `scope` and `seen` as above. Reply: `key`. A new event that was never sent is gone at once.
+Fields: `operation_id`, `key`, `scope` and `seen` as above, with the same refusals. Reply: `key`. A new event that was never sent is gone at once.
 
 ### `load_series` (wave 3)
 

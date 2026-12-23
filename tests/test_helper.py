@@ -281,6 +281,72 @@ class EditTest(HelperCase):
         self.helper.sync.send()
         self.assertEqual((self.events("Everyone"), [each["method"] for each in self.fake.writes]), ([], ["PATCH", "DELETE"]))
 
+    def test_an_open_edit_only_takes_requests_of_its_own_scope(self):
+        date, other = self.events("Team")[:2]
+        series = self.ask("load_series", key=date["key"])["series"]
+        self.save(1, series["key"], "series", series, title="Everyone")
+        master, = [each for account in self.ask("accounts")["accounts"] for each in account["edits"]]
+        delete = lambda number, event, scope: self.ask("delete_event", operation_id=f"{number:032x}", key=event["key"], scope=scope, seen=event)
+        self.assertEqual(delete(2, master, "event")["code"], "bad_request")
+        self.assertEqual(self.save(3, master["key"], "event", master, title="One")["code"], "bad_request")
+        with Store(self.data) as store:
+            self.assertEqual([(each["entry"]["operation"], each["entry"]["wanted"]) for each in store.edits()], [("update", {"title": "Everyone"})])
+        # With the right scope the open edit is enough, also without a connection and after a restart.
+        self.helper = self.new_helper()
+        self.fake.requests.clear()
+        self.assertTrue(self.save(4, master["key"], "series", master, title="All")["ok"])
+        self.assertTrue(delete(5, master, "series")["ok"])
+        self.assertEqual(self.fake.requests, [])
+        self.ask("discard_edit", operation_id=f"{1:032x}")
+        self.assertTrue(self.save(6, other["key"], "event", other, title="One")["ok"])
+        self.assertEqual(self.save(7, other["key"], "series", other, title="All")["code"], "bad_request")
+        self.assertTrue(self.save(8, other["key"], "event", {**other, "title": "One"}, title="Two")["ok"])
+        self.assertTrue(delete(9, other, "event")["ok"])
+        self.helper.sync.send()
+        self.assertEqual((len(self.events("Team")), [each["method"] for each in self.fake.writes]), (3, ["DELETE"]))
+
+    def test_an_event_that_is_only_not_stored_is_not_called_deleted(self):
+        lunch, date = self.events("Lunch")[0], self.events("Team")[0]
+        series = self.ask("load_series", key=date["key"])["series"]
+
+        def codes():
+            found = []
+            for number, (event, scope) in enumerate(((lunch, "event"), (date, "event"), (series, "series"))):
+                found.append(self.save(10 + number, event["key"], scope, event, title="Mine")["code"])
+                found.append(self.ask("delete_event", operation_id=f"{20 + number:032x}", key=event["key"], scope=scope, seen=event)["code"])
+            return set(found)
+        for restarted in (False, True):
+            with self.subTest(restarted=restarted):
+                self.assertTrue(self.ask("set_account_enabled", account=ANNA, enabled=False)["ok"])
+                if restarted:
+                    self.helper = self.new_helper()
+                self.assertEqual(codes(), {"account_inactive"})
+                self.ask("set_account_enabled", account=ANNA, enabled=True)
+                # On again, but its events were not read yet.
+                self.assertEqual(self.save(1, lunch["key"], seen=lunch, title="Mine")["code"], "busy")
+                self.helper.sync.run()
+                self.assertEqual(len(self.events("Lunch")), 1)
+        write_state(self.state, [account("account_1", calendar_disabled=True)])
+        self.ask("accounts")
+        self.assertEqual(codes(), {"account_inactive"})
+        write_state(self.state, [])
+        self.ask("accounts")
+        self.assertEqual(codes(), {"account_inactive"})
+        write_state(self.state, [account("account_1")])
+        self.helper.sync.run()
+        self.fake.remove_calendar("google", "home")
+        self.helper.sync.run()
+        self.assertEqual(codes(), {"account_inactive"})
+
+    def test_an_event_deleted_elsewhere_is_not_found(self):
+        event, = self.events("Lunch")
+        with Store(self.data) as store:
+            event_id = store.find(event["key"])["provider_event_id"]
+        self.fake.change_event("google", "home", event_id, None)
+        self.helper.sync.run()
+        self.assertEqual(self.save(1, event["key"], seen=event, title="Mine")["code"], "not_found")
+        self.assertEqual(self.ask("delete_event", operation_id=f"{2:032x}", key=event["key"], scope="event", seen=event)["code"], "not_found")
+
     def test_a_series_opened_before_a_restart(self):
         date = self.events("Team")[0]
         series = self.ask("load_series", key=date["key"])["series"]
