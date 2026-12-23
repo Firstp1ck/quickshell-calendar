@@ -985,6 +985,19 @@ class ConflictTest(StoreCase):
         self.assertEqual(self.titles(), ["Brunch"])
 
 
+class DiscardTest(StoreCase):
+    def test_only_an_edit_that_may_have_arrived_needs_a_read(self):
+        self.read(MARCH, event())
+        for sent in (False, True):
+            with self.subTest(sent=sent):
+                self.update(operation(1 + sent), self.find(), {"title": "Brunch"})
+                if sent:
+                    self.send(operation(2))
+                    self.settle("try_later", operation(2), "provider_error", "Later.")
+                self.settle("discard", operation(1 + sent))
+                self.assertEqual((self.titles(), bool(self.store.stale([MARCH]))), (["Lunch"], sent))
+
+
 class SeriesTest(StoreCase):
     def setUp(self):
         super().setUp()
@@ -1017,6 +1030,20 @@ class SeriesTest(StoreCase):
         self.send(operation(number))
         self.settle("conflict", operation(number), {**self.entry(operation(number))["base"], "version": "9"})
         yield "conflict"
+
+    def test_a_sent_series_change_is_drawn_until_its_dates_are_read_again(self):
+        self.update(operation(1), self.series, {"title": "Everyone"}, "series")
+        self.send()
+        self.settle("finish", operation(1), {**event("team", "2026-01-05T08:00:00Z", "2026-01-05T09:00:00Z", title="Everyone", version="s2")})
+        self.assertEqual((self.titles().count("Everyone"), self.entry()), (3, None))
+        self.assertEqual(self.store.stale(["2026-03", "2026-05"]), [(HOME, "2026-03")])
+        self.read(MARCH)
+        self.assertEqual(self.store.stale(["2026-03", "2026-04"]), [(HOME, "2026-04")])
+
+    def test_a_date_is_found_by_its_series(self):
+        key = self.store.series_event(self.find("team-03-09"), self.series)["key"]
+        self.assertEqual(self.store.find(self.store.date_of_series(key))["series_id"], "team")
+        self.assertIsNone(self.store.date_of_series(self.key()))
 
     def test_an_edit_of_one_date_excludes_the_whole_series(self):
         self.update(operation(1), self.find("team-03-02"), {"title": "Kickoff"})

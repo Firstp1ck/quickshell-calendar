@@ -514,6 +514,14 @@ class Store:
                                                              month, before)]
         return found
 
+    def stale(self, months):
+        """Calendars and months of active accounts that have to be read again, because an edit or a move changed them."""
+        return [(row["calendar_id"], row["month"]) for row in self._all("""SELECT calendar_id, month FROM coverage
+            WHERE stale ORDER BY calendar_id, month""") if row["month"] in months]
+
+    def _read_again(self, calendar_id):
+        self.db.execute("UPDATE coverage SET stale = 1 WHERE calendar_id = ?", (calendar_id,))
+
     def range(self, first, end, zone, before=""):
         """Events on the local days from `first` up to but not including `end`, with open edits drawn over them.
 
@@ -571,7 +579,17 @@ class Store:
             return self._event(row) if row else None
 
     def _follow(self, key):
-        return self._accepted(key) or key
+        return self.accepted(key) or key
+
+    def series_event(self, event, series):
+        """The series of a date from find(), as read from the provider, in the shape of find()."""
+        place = {name: event[name] for name in ("calendar_id", "account_id", "provider_calendar_id", "color")}
+        return {**series, **place, "key": self._series_key(event), "repeat": None, "entry": None}
+
+    def date_of_series(self, key):
+        """The key of any stored date of the series with this key, or None."""
+        return next((event["key"] for event in self._all(self._EVENTS + " WHERE series_id IS NOT NULL")
+                     if self._series_key(event) == key), None)
 
     def _series_key(self, event):
         return model.key(event["account_id"], event["provider_calendar_id"], event["series_id"])
@@ -662,7 +680,7 @@ class Store:
     def _remove(self, entry):
         self.db.execute("DELETE FROM outbox WHERE operation_id = ?", (entry["operation_id"],))
 
-    def _accepted(self, operation_id):
+    def accepted(self, operation_id):
         """The key of an operation that was accepted before, or None."""
         row = self._one("SELECT target FROM operation WHERE id = ?", operation_id)
         return row and row["target"]
@@ -677,7 +695,7 @@ class Store:
     def queue_create(self, operation_id, calendar_id, wanted):
         """Store a new event. Return its key."""
         with self._write():
-            if known := self._accepted(operation_id):
+            if known := self.accepted(operation_id):
                 return known
             place = self._writable(calendar_id)
             _check_reminders(place["provider"], wanted, new=True)
@@ -691,7 +709,7 @@ class Store:
         For a whole series, `series` is the series as loaded, with its `key` and `calendar_id`.
         """
         with self._write():
-            if known := self._accepted(operation_id):
+            if known := self.accepted(operation_id):
                 return known
             key = self._follow(key)
             entry = self._entry_at(key)
@@ -738,7 +756,7 @@ class Store:
     def queue_delete(self, operation_id, key, seen, zone, series=None):
         """Store a delete. A new event that was never sent just goes away. Return the event's key."""
         with self._write():
-            if known := self._accepted(operation_id):
+            if known := self.accepted(operation_id):
                 return known
             key = self._follow(key)
             entry = self._entry_at(key)
@@ -832,7 +850,7 @@ class Store:
     def resolve(self, operation_id, choice, shown_version, new_operation_id=None):
         """Apply the user's choice to exactly the version they saw. None means the event was deleted elsewhere."""
         with self._write():
-            if new_operation_id and self._accepted(new_operation_id):
+            if new_operation_id and self.accepted(new_operation_id):
                 return
             entry = self._entry_of(operation_id)
             if entry is None or entry["state"] != "conflict":
@@ -850,6 +868,8 @@ class Store:
                 self._remove(entry)
             elif choice == "create_again":
                 fields = {name: entry["base"][name] for name in (*model.TEXTS, *model.TIMES, "reminders")}
+                if not fields["all_day"] and not model.is_zone(fields["zone"]):
+                    fields["zone"] = model.local_zone()
                 self._accept(new_operation_id, new_operation_id)
                 self._update(entry, operation_id=new_operation_id, target=new_operation_id, series=None,
                              operation="create", create_id=new_operation_id, provider_event_id=None,
@@ -867,6 +887,9 @@ class Store:
             if entry:
                 self._remove(entry)
                 self._outdate_reads(entry)
+                if entry["sent"] is not None:
+                    # The provider may have applied it, so only a read can tell what the event is now.
+                    self._read_again(self._entry_calendar(entry)["id"])
 
     def allow_send(self, operation_ids):
         """The user pressed Send on held or failed edits. An excluded one stays failed and says why."""
@@ -896,9 +919,10 @@ class Store:
         with self._write():
             self.db.execute("UPDATE outbox SET state = 'waiting' WHERE state = 'sending'")
 
-    def sendable(self):
+    def sendable(self, account_id=None):
+        """The edits that may be sent now, oldest first, of one account or of all."""
         return [row["operation_id"] for row in self._all(f"""SELECT operation_id FROM outbox
-            WHERE {SENDABLE} ORDER BY created_at, operation_id""")]
+            WHERE {SENDABLE} AND account_id = coalesce(?, account_id) ORDER BY created_at, operation_id""", account_id)]
 
     def claim(self, operation_id, lock):
         """Mark an entry as being sent. Return None when it is gone or may not be sent.
@@ -988,11 +1012,19 @@ class Store:
             sent = entry["sent"] or {}
             repeating = entry["scope"] == "series" or bool(sent.get("repeat"))
             if repeating:
-                # The answer is the series itself. Its dates come with the next read.
-                self.db.execute("UPDATE coverage SET stale = 1 WHERE calendar_id = ?", (calendar_id,))
+                # The answer is the series itself. Its dates come with the next read, and show the change until then.
+                self._read_again(calendar_id)
+                dates = self._all(self._EVENTS + " WHERE calendar_id = ? AND series_id = ?", calendar_id, event["provider_event_id"])
+                for row in dates if entry["operation"] == "update" else ():
+                    date = self._over_series({**entry, "wanted": sent}, self._event(row))
+                    self._put(calendar_id, date["key"], date, self._months(date["key"]).union(model.months_of(date)))
             elif calendar_id:
+                if key != entry["target"]:
+                    self._forget(calendar_id, entry)
                 self._put(calendar_id, key, event, model.months_of(event))
-            if entry["operation"] == "create":
+                if event["reminders"] is None:
+                    self._read_again(calendar_id)
+            if key != entry["target"]:
                 self.db.execute("""UPDATE operation SET target = ?, confirmed_version = ?, repeating = ?
                     WHERE target = ?""", (key, event["version"], repeating, entry["target"]))
             later = {name: value for name, value in entry["wanted"].items() if value != sent.get(name)}

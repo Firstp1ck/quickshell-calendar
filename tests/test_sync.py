@@ -45,7 +45,11 @@ class SyncCase(unittest.TestCase):
         self.goa(account("account_1"), account("account_2", "ms_graph"))
         addresses = {"google": self.fake.google, "ms_graph": self.fake.microsoft}
         self.sync = Sync(self.folder, Goa(str(ROOT / "tests/fake_busctl.py")), addresses)
-        self.addCleanup(lambda: self.assertEqual(self.fake.writes, []))
+        self.addCleanup(self.check_writes)
+
+    def check_writes(self):
+        """Without an edit, nothing may ever be sent."""
+        self.assertEqual(self.fake.writes, [])
 
     def goa(self, *accounts, **more):
         write_state(self.state, accounts, **more)
@@ -449,7 +453,7 @@ class MonthTest(SyncCase):
             title, "2026-03-04T18:00:00", "2026-03-04T19:00:00", recurrence=WEEKLY, **more))
         course("Course", transactionId=create)
         course("Other", transactionId="other")
-        self.sync.run()
+        self.load((OFFICE, "2026-03"))
         # The waiting edit stands for its series, whose dates Graph sends without the transactionId.
         self.assertEqual(self.titles(), ["Course", *["Other"] * 4])
 
