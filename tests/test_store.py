@@ -427,14 +427,32 @@ class ReadTest(StoreCase):
                 for month in order:
                     self.read(month, *([moved] if month == MARCH else []))
                     if month == APRIL:
-                        # Leaving April says nothing about March, so March has to be read again.
-                        self.assertIn((HOME, MARCH), self.store.unread([MARCH, APRIL]))
+                        # March has to be read again, unless it already showed the event at its new time.
+                        self.assertEqual((HOME, MARCH) in self.store.unread([MARCH, APRIL]), order[0] == APRIL)
                         self.assertNotIn((HOME, APRIL), self.store.unread([MARCH, APRIL]))
                 self.read(MARCH, moved)
                 self.assertNotIn((HOME, MARCH), self.store.unread([MARCH]))
                 self.restart()
                 self.assertEqual([each["starts"] for each in self.shown()], ["2026-03-10T09:00:00Z"])
                 self.assertEqual(self.months(self.key()), [MARCH])
+
+    def test_an_event_found_at_its_new_time_survives_a_read_of_its_old_month(self):
+        self.read(MARCH, event(**self.ACROSS))
+        self.read(APRIL, event(**self.ACROSS))
+        self.read(APRIL, event(version="2", starts="2026-04-10T09:00:00Z", ends="2026-04-10T10:00:00Z"))
+        self.read(MARCH)
+        self.assertEqual(self.titles("2026-04-01", "2026-05-01"), ["Lunch"])
+        self.assertEqual(self.months(self.key()), [APRIL])
+        self.assertNotIn((HOME, APRIL), self.store.unread([APRIL]))
+        self.read(APRIL)
+        self.assertEqual(self.titles(), [])
+
+    def test_an_event_without_length_on_the_edge_of_a_read_stays(self):
+        edge = event(starts="2026-03-31T00:00:00Z", ends="2026-03-31T00:00:00Z")
+        self.store.replace_months(HOME, [MARCH, APRIL], [edge], self.store.calendar_revision(HOME))
+        # The provider leaves out what ends exactly where the range of April begins.
+        self.read(APRIL)
+        self.assertEqual((self.titles(), self.months(self.key())), (["Lunch"], [MARCH]))
 
     def test_reading_one_calendar_leaves_the_others(self):
         team = model.key(ANNA_ID, "team")

@@ -155,7 +155,7 @@ class PassTest(SyncCase):
         self.sync.run()
         self.fake.page_size = 1
         for path in ("/me/calendars", "/calendarView"):
-            for faults in ([{"reply": {}}], [{}, {"reply": {}}], [{"reply": {"value": None}}], [{"cut": 0}], [{}, {"cut": 0}]):
+            for faults in ([{"reply": {}}], [{}, {"reply": {}}], [{"reply": {"value": None}}], [{"reply": {"value": [], "@odata.nextLink": 0}}], [{"cut": 0}], [{}, {"cut": 0}]):
                 with self.subTest(path=path, faults=faults):
                     if path == "/me/calendars":
                         self.fake.add_calendar("ms_graph", "second", "Second")
@@ -230,6 +230,28 @@ class AccessTest(SyncCase):
             access.renew("marker-token-1")
         with self.assertRaises(Replaced):
             access.token()
+
+    def test_any_answer_counts_as_a_connection(self):
+        def online():
+            with Store(self.folder) as store:
+                return next(each["online"] for each in store.accounts() if each["id"] == ANNA)
+        self.sync.run()
+        self.assertEqual(online(), 1)
+        self.goa(account("account_1", token_error=True))
+        self.sync.run()
+        self.assertEqual((self.account()["problem"], online()), ("offline", 0))
+        self.goa(account("account_1", token_error=True, attention_after_ensure=True))
+        self.sync.run()
+        self.assertEqual((self.account()["problem"], online()), ("sign_in_needed", None))
+        self.goa(account("account_1", token_after_ensure="marker-token-3"))
+        self.fake.tokens = set()
+        self.sync.run()
+        self.assertEqual((self.account()["problem"], online()), ("sign_in_needed", 1))
+        self.fake.tokens = {"marker-token-1"}
+        self.goa(account("account_1"))
+        self.fake.fault(status=400, path="calendarList")
+        self.sync.run()
+        self.assertEqual((self.account()["problem"], online()), ("provider_error", 1))
 
     def test_stopping_reports_no_problem(self):
         self.sync.run()
@@ -410,8 +432,9 @@ class MonthTest(SyncCase):
         self.sync.addresses["google"] = address
         self.assertTrue(self.sync.load(self.sync.claim([(HOME, "2025-04")])[0]))
         # A refusal is an answer too.
-        self.fake.fault(status=403, path="/events")
-        self.assertTrue(self.sync.load(self.sync.claim([(HOME, "2025-05")])[0]))
+        for month, status in (("2025-05", 403), ("2025-06", 400)):
+            self.fake.fault(status=status, path="/events")
+            self.assertTrue(self.sync.load(self.sync.claim([(HOME, month)])[0]), status)
 
     def test_a_new_series_without_an_answer_is_shown_once(self):
         create = "a" * 32

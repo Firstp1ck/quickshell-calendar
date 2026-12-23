@@ -36,6 +36,8 @@ MIGRATIONS = ((
         calendar_on INTEGER NOT NULL CHECK (calendar_on IN (0, 1)),
         enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
         attention INTEGER NOT NULL CHECK (attention IN (0, 1)),
+        -- Whether the provider answered in the last sync, whatever it said. Null when that was not found out.
+        online INTEGER CHECK (online IN (0, 1)),
         synced_at TEXT,
         problem TEXT,
         revision INTEGER NOT NULL,
@@ -268,7 +270,7 @@ class Store:
 
     def accounts(self):
         """Known accounts. A removed one is listed only while it has open edits. `goa_id` is for Goa.token()."""
-        return self._all("""SELECT id, goa_id, provider, label, color, attention, state, synced_at, problem FROM account
+        return self._all("""SELECT id, goa_id, provider, label, color, attention, state, synced_at, problem, online FROM account
             WHERE present OR EXISTS (SELECT 1 FROM outbox WHERE account_id = account.id)
             ORDER BY present DESC, label, id""")
 
@@ -375,11 +377,15 @@ class Store:
                 raise Refused("not_found", "This account no longer exists.")
             self._account_changed(account_id)
 
-    def record_sync(self, account_id, problem=None):
-        """Store the end of a sync pass: its time when it succeeded, otherwise a problem code."""
+    def record_sync(self, account_id, problem=None, answered=False):
+        """Store the end of a sync pass: its time when it succeeded, otherwise a problem code.
+
+        `answered` tells that the provider gave any answer, also a refusal.
+        """
+        online = True if answered or problem is None else False if problem == "offline" else None
         with self._write():
-            self.db.execute("""UPDATE account SET problem = ?1, synced_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE synced_at END,
-                attention = attention OR ?1 IS 'sign_in_needed' WHERE id = ?3""", (problem, model.now(), account_id))
+            self.db.execute("""UPDATE account SET problem = ?1, online = ?4, synced_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE synced_at END,
+                attention = attention OR ?1 IS 'sign_in_needed' WHERE id = ?3""", (problem, model.now(), account_id, online))
 
     def calendars(self):
         return self._all("""SELECT calendar.id, account_id, provider_calendar_id, name, color, writable, main, visible, state
@@ -434,8 +440,10 @@ class Store:
             if self.calendar_revision(calendar_id) != revision:
                 raise Outdated("The calendar changed since this read began.")
             place = self._one("SELECT account_id, provider_calendar_id FROM calendar WHERE id = ?", calendar_id)
-            gone = self._keys_in(calendar_id, months)
-            stale = set()
+            members = {row["event_key"] for row in self._all("""SELECT event_key, month FROM event_month
+                JOIN event ON event.key = event_key WHERE calendar_id = ?""", calendar_id) if row["month"] in months}
+            overlapping = self._overlapping(calendar_id, months)
+            stale, found = set(), set()
             for event in events:
                 inside = [month for month in model.months_of(event) if month in months]
                 if not inside:
@@ -446,25 +454,31 @@ class Store:
                 if stored and (stored["starts"], stored["ends"]) != (event["starts"], event["ends"]):
                     stale |= others | set(model.months_of(event))
                 self._put(calendar_id, key, event, others.union(inside))
-                gone.discard(key)
-            for key in gone:
-                # It was deleted or moved, so what the other months show of it is wrong too.
-                stale |= self._months(key) - set(months)
-                self.db.execute("DELETE FROM event WHERE key = ?", (key,))
+                found.add(key)
+            for key in (members | overlapping) - found:
+                others = self._months(key) - set(months)
+                if key in overlapping:
+                    # It was deleted or moved, so what the other months show of it is wrong too.
+                    stale |= others
+                if key in overlapping or not others:
+                    self.db.execute("DELETE FROM event WHERE key = ?", (key,))
+                else:
+                    # A later read found it at another time, or it lies on the edge of these months.
+                    self._set_months(key, others)
             self.db.executemany("UPDATE coverage SET stale = 1 WHERE calendar_id = ? AND month = ?",
                                 [(calendar_id, month) for month in stale])
             self.db.executemany("INSERT OR REPLACE INTO coverage (calendar_id, month, read_at) VALUES (?, ?, ?)",
                                 [(calendar_id, month, read_at or model.now()) for month in months])
             self.db.execute("UPDATE calendar SET revision = ? WHERE id = ?", (self._next_revision(), calendar_id))
 
-    def _keys_in(self, calendar_id, months):
-        """The stored events that a read of `months` has to return again."""
-        found = {row["event_key"] for row in self._all("""SELECT event_key, month FROM event_month
-            JOIN event ON event.key = event_key WHERE calendar_id = ?""", calendar_id) if row["month"] in months}
+    def _overlapping(self, calendar_id, months):
+        """The stored events that a read of `months` has to return again.
+
+        One that just touches the limit is left out, because the provider may not return it.
+        """
+        found = set()
         for month in months:
             first, end = model.month_range(month)
-            # An event that was only read with another month counts too. One that just touches the limit
-            # is left out, because the provider may not return it.
             found |= {row["key"] for row in self._all("""SELECT key FROM event WHERE calendar_id = ?
                 AND CASE WHEN all_day THEN starts || 'T00:00:00Z' ELSE starts END < ?
                 AND CASE WHEN all_day THEN ends || 'T00:00:00Z' ELSE ends END > ?""", calendar_id, end, first)}

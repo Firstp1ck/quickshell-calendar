@@ -117,6 +117,49 @@ class TransportTest(unittest.TestCase):
             time.sleep(1.7)
         self.assertEqual(self.fake.requests, [])
 
+    def test_an_unfinished_tunnel_or_handshake_is_closed(self):
+        for begin, proxy in ((b"HTTP/1.1 200 OK\r\nX-Slow: ", True), (b"", False)):
+            with self.subTest(proxy=proxy), socket.create_server(("127.0.0.1", 0)) as server, \
+                    patch("transport.TIMEOUT_SECONDS", 0.3), patch.dict(os.environ, no_proxy="", NO_PROXY=""):
+                address = f"127.0.0.1:{server.getsockname()[1]}"
+                if proxy:
+                    os.environ["https_proxy"] = "http://" + address
+                received, ended = [], []
+
+                def trickle(client):
+                    with client:
+                        received.append(client.recv(65536))
+                        client.sendall(begin)
+                        client.settimeout(0.05)
+                        deadline = time.monotonic() + 5
+                        while time.monotonic() < deadline:
+                            try:
+                                if begin:
+                                    client.sendall(b"x")
+                                if not (more := client.recv(65536)):
+                                    break
+                                received.append(more)
+                            except TimeoutError:
+                                continue
+                            except OSError:
+                                break
+                        else:
+                            return
+                        ended.append(True)
+
+                def accept():
+                    for _ in range(4):
+                        threading.Thread(target=trickle, args=(server.accept()[0],), daemon=True).start()
+                threading.Thread(target=accept, daemon=True).start()
+                transport = Transport("https://calendar.invalid" if proxy else "https://" + address, self.access)
+                for _ in range(4):
+                    self.assertEqual(self.refused(lambda: transport.get("/x")), ("offline", None))
+                deadline = time.monotonic() + 2
+                while len(ended) < 4 and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertEqual(len(ended), 4)
+                self.assertNotIn(b"marker-token", b"".join(received))
+
     def test_a_proxy_from_the_environment_is_used(self):
         with patch.dict(os.environ, http_proxy=self.fake.address, no_proxy=""):
             transport = Transport(self.fake.google.replace("127.0.0.1", "calendar.invalid"), self.access)
@@ -197,11 +240,12 @@ class TransportTest(unittest.TestCase):
     def test_page_limit(self):
         pages = iter(range(1, 100))
         with self.assertRaises(ProviderError) as caught:
-            read_pages(lambda _position: {"items": [1], "next": next(pages)}, "items", "next")
+            read_pages(lambda _position: {"items": [1], "next": str(next(pages))}, "items", "next")
         self.assertEqual((caught.exception.code, next(pages)), ("incomplete", MAX_PAGES + 1))
 
     def test_every_page_needs_its_list(self):
-        for pages in ([{}], [{"items": None}], [{"items": {}}], [{"items": [1], "next": 1}, {}]):
+        for pages in ([{}], [{"items": None}], [{"items": {}}], [{"items": [1], "next": "2"}, {}],
+                      *([{"items": [], "next": wrong}] for wrong in (0, 1, "", False, [], {}))):
             with self.subTest(pages=pages), self.assertRaises(ProviderError) as caught:
                 read_pages(lambda _position, left=iter(pages): next(left), "items", "next")
             self.assertEqual((caught.exception.code, caught.exception.status), ("provider_error", 200))
