@@ -87,13 +87,14 @@ def heading(now):
 
 def next_days(events, now, zone):
     """The first days with events that have not ended, as pairs of the day and its events."""
-    minute = now.replace(second=0, microsecond=0)
+    moment = now.astimezone(model.timezone.utc)
 
     def ended(event):
         if event["all_day"]:
             return event["ends"] <= now.date().isoformat()
-        # An event without a length is shown during its minute.
-        return max(model.instant(event["ends"]), model.instant(event["starts"]) + model.timedelta(minutes=1)) <= minute
+        # An event without a length is shown for one minute.
+        shown = model.timedelta(minutes=event["starts"] == event["ends"])
+        return model.instant(event["ends"]) + shown <= moment
     left = sorted((event for event in events if not ended(event)), key=lambda event: event_order(event, zone))
     days = []
     for number in range(DAYS_AHEAD):

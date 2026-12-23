@@ -3,7 +3,7 @@
     "custom/calendar"
   ],
   "custom/calendar": {
-    "exec": "$HOME/.local/bin/quickshell-calendar --waybar",
+    "exec": "\"$HOME/.local/bin/quickshell-calendar\" --waybar",
     "return-type": "json",
     "restart-interval": 3,
     "on-click": "pypr toggle calendar",

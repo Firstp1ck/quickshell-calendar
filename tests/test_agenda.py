@@ -54,6 +54,11 @@ class TimelineTest(AgendaCase):
         self.assertEqual(self.shown(), ["Today   09:00 Running", "        09:30 Moment"])
         self.assertEqual(self.shown("2026-03-10T09:31"), ["No events in the next 31 days"])
 
+    def test_a_short_event_ends_at_its_real_end(self):
+        self.seed(event("a", "2026-03-10T08:30:45Z", "2026-03-10T08:31:00Z", "Short"))
+        self.assertEqual(self.shown("2026-03-10T09:30:59"), ["Today   09:30 Short"])
+        self.assertEqual(self.shown("2026-03-10T09:31"), ["No events in the next 31 days"])
+
     def test_a_long_event_is_on_each_day_with_its_time_on_the_first(self):
         self.seed(event("a", "2026-03-10T21:00:00Z", "2026-03-11T23:00:00Z", "Night"),
                   event("b", "2026-03-09", "2026-03-12", "Fair"))
