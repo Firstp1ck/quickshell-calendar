@@ -91,7 +91,7 @@ An event with an edit already shows the wanted values. A whole-series edit appea
 | `code`, `message` | text or null | Why the edit is `failed`, or why it is still `waiting`. `series_busy` can come with any state except `sending`. Both null or both set. |
 | `changed` | list | For an update: which of `title`, `location`, `notes`, `reminders`, `times` the user changed. Otherwise empty. |
 | `choices` | list | Only for `conflict`: which `choice` values `resolve_conflict` accepts. Every edit can also be discarded. |
-| `theirs` | object or null | Only for `conflict`: the version found at the provider, with `version`, `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`, `reminders`. Null in a conflict means the event was deleted elsewhere. |
+| `theirs` | object or null | Only for `conflict`: the version found at the provider, with `version`, `guests`, `title`, `location`, `notes`, `all_day`, `start_date`, `start_time`, `end_date`, `end_time`, `reminders`. Null in a conflict means the event was deleted elsewhere. When `guests` is above 0, `keep_mine` and `delete_anyway` notify them, with the same exception for nothing but other `reminders`. |
 | `calendar_name`, `account_label` | text | Names to show even after the calendar or account was removed |
 
 - `waiting` is sent on its own when the account is active and online.

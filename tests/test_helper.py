@@ -330,10 +330,11 @@ class EditTest(HelperCase):
         self.save(1, event["key"], seen=event, title="Brunch")
         with Store(self.data) as store:
             event_id = store.find(event["key"])["provider_event_id"]
-        self.fake.change_event("google", "home", event_id, {"location": "Bern"})
+        self.fake.change_event("google", "home", event_id, {"location": "Bern", "attendees": [{"email": "lea@example.com"}]})
         self.helper.sync.send()
         edit = self.events("Brunch")[0]["edit"]
         self.assertEqual((edit["state"], edit["choices"], edit["theirs"]["location"]), ("conflict", ["keep_mine", "keep_theirs"], "Bern"))
+        self.assertEqual(edit["theirs"]["guests"], 1)
         resolve = lambda version: self.ask("resolve_conflict", operation_id=edit["operation_id"], choice="keep_mine",
                                            shown_version=version, new_operation_id=None)
         self.assertEqual(resolve("old")["code"], "changed_again")

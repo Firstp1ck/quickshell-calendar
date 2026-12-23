@@ -112,7 +112,7 @@ class ProtocolTest(unittest.TestCase):
                     self.check(each["edit"], edit)
                     theirs = each["edit"]["theirs"]
                     if theirs:
-                        self.check(theirs, {name: event[name] for name in ("version", *model.TEXTS, *model.LOCAL_TIMES, "reminders")})
+                        self.check(theirs, {name: event[name] for name in ("version", "guests", *model.TEXTS, *model.LOCAL_TIMES, "reminders")})
 
     def check(self, value, shape):
         self.assertEqual(set(value), set(shape))

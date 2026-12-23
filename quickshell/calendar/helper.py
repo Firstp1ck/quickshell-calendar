@@ -77,7 +77,7 @@ def _edit_reply(entry, zone):
         "operation_id": entry["operation_id"], "operation": "delete" if deleting else entry["operation"],
         "scope": entry["scope"], "state": "held" if entry["state"] == "waiting" and entry["needs_send"] else entry["state"], "code": entry["code"], "message": entry["message"],
         "changed": changed if entry["operation"] == "update" and not deleting else [],
-        "choices": choices(entry), "theirs": theirs and {"version": theirs["version"], **_fields(theirs, zone)},
+        "choices": choices(entry), "theirs": theirs and {"version": theirs["version"], "guests": theirs["guests"], **_fields(theirs, zone)},
         "calendar_name": entry["calendar_name"], "account_label": entry["account_label"],
     }
 

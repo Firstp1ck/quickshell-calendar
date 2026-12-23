@@ -426,6 +426,7 @@
           "choices": ["keep_mine", "keep_theirs"],
           "theirs": {
             "version": "\"workshop-2\"",
+            "guests": 0,
             "title": "Workshop day",
             "location": "Room 6",
             "notes": "",
