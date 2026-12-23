@@ -2,16 +2,18 @@
 
 An error carries a code and a status only: never a token, an address or an answer.
 """
-from contextlib import contextmanager
+from concurrent.futures import Future
+from contextlib import contextmanager, suppress
 from email.utils import parsedate_to_datetime
 from functools import cached_property
 from http.client import HTTPException
 import json
+from socket import SHUT_RDWR
 import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
+from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 import hostenv
 
 TIMEOUT_SECONDS = 10
@@ -42,7 +44,10 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 class Transport:
-    """`access` gives the token, and another one after a 401. `slots` limits the requests at once."""
+    """`access` gives the token, and another one after a 401. If that is refused too, it is told so.
+
+    `slots` limits the requests at once.
+    """
 
     def __init__(self, address, access, slots=None, stop=None):
         self.address = address
@@ -63,7 +68,10 @@ class Transport:
             status, reply_headers, body = self._send(url, token, headers or {})
             if status == 200:
                 return _json(body)
-            if status == 401 and not renewed:
+            if status == 401 and renewed:
+                self.access.refused_again(token)
+                raise ProviderError("sign_in_needed", 401)
+            if status == 401:
                 self.access.renew(token)
                 renewed = True
                 continue
@@ -77,40 +85,90 @@ class Transport:
 
     @cached_property
     def _opener(self):
-        secure = [HTTPSHandler(context=hostenv.tls_context())] if self.address.startswith("https:") else []
-        return build_opener(_NoRedirect, *secure)
+        secure = [_Https(context=hostenv.tls_context())] if self.address.startswith("https:") else []
+        return build_opener(_NoRedirect, _Http, *secure)
 
     def _send(self, url, token, headers):
+        """Answer within TIMEOUT_SECONDS, however slowly the parts of an answer arrive.
+
+        The request runs in a thread of its own, because urllib limits only each single wait, and the search for
+        the address of a host not at all.
+        """
         with self.slots:
             if self.stop.is_set():
                 raise Stopped
-            deadline = time.monotonic() + TIMEOUT_SECONDS
+            answer, line = Future(), _Line(time.monotonic() + TIMEOUT_SECONDS)
+
+            def run():
+                try:
+                    answer.set_result(self._exchange(url, token, headers, line))
+                except Exception as exc:
+                    answer.set_exception(exc)
+            threading.Thread(target=run, daemon=True).start()
             try:
-                request = Request(url, headers={"Authorization": f"Bearer {token}", **headers})
-                with self._opener.open(request, timeout=TIMEOUT_SECONDS) as reply:
-                    return reply.status, reply.headers, _read(reply, deadline)
-            except HTTPError as error:
-                with error:
-                    return error.code, error.headers, _error_body(error, deadline)
-            except URLError:
-                raise ProviderError("offline") from None
-            except (HTTPException, OSError, ValueError):
-                # A ValueError may quote the token or the address.
-                raise ProviderError("provider_error") from None
+                return answer.result(TIMEOUT_SECONDS)
+            except TimeoutError:
+                raise ProviderError("provider_error" if line.cut() else "offline") from None
+
+    def _exchange(self, url, token, headers, line):
+        try:
+            request = Request(url, headers={"Authorization": f"Bearer {token}", **headers})
+            request.line = line
+            with self._opener.open(request, timeout=TIMEOUT_SECONDS) as reply:
+                # Unlike read1(), this raises an error for an answer that is shorter than announced.
+                return reply.status, reply.headers, reply.read()
+        except HTTPError as error:
+            with error:
+                return error.code, error.headers, _error_body(error)
+        except URLError:
+            raise ProviderError("offline") from None
+        except (HTTPException, OSError, ValueError):
+            # A ValueError may quote the token or the address.
+            raise ProviderError("provider_error") from None
 
 
-def _read(reply, deadline):
-    parts = []
-    while part := reply.read1(65536):
-        parts.append(part)
-        if time.monotonic() > deadline:
+class _Line:
+    """The connection of one request."""
+
+    def __init__(self, deadline):
+        self.deadline = deadline
+        self.socket = None
+
+    def connected(self, connection):
+        if time.monotonic() >= self.deadline:
+            # The request was given up already, so it must not reach the provider any more.
             raise TimeoutError
-    return b"".join(parts)
+        self.socket = connection
+
+    def cut(self):
+        """End what is still being sent or read. Return whether there was a connection."""
+        if self.socket is None:
+            return False
+        with suppress(OSError):
+            self.socket.shutdown(SHUT_RDWR)
+        return True
 
 
-def _error_body(error, deadline):
+class _WithLine:
+    def do_open(self, connection_class, request, **options):
+        class Connection(connection_class):
+            def connect(self):
+                super().connect()
+                request.line.connected(self.sock)
+        return super().do_open(Connection, request, **options)
+
+
+class _Http(_WithLine, HTTPHandler):
+    pass
+
+
+class _Https(_WithLine, HTTPSHandler):
+    pass
+
+
+def _error_body(error):
     try:
-        return _read(error, deadline)
+        return error.read()
     except (HTTPException, OSError):
         return b""
 
@@ -147,7 +205,9 @@ def read_pages(read, items, following):
     found, position = [], None
     for _ in range(MAX_PAGES):
         page = read(position)
-        found += page.get(items, [])
+        if not isinstance(page.get(items), list):
+            raise ProviderError("provider_error", 200)
+        found += page[items]
         position = page.get(following)
         if not position:
             return found

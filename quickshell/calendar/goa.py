@@ -6,6 +6,7 @@ not even inside an error.
 import json
 import re
 import subprocess
+import threading
 from hostenv import host_environment
 
 SERVICE = "org.gnome.OnlineAccounts"
@@ -27,6 +28,16 @@ class Goa:
     def __init__(self, busctl="busctl", timeout=TIMEOUT_SECONDS):
         self.busctl = busctl
         self.timeout = timeout
+        self.lock = threading.Lock()
+        self.running = set()
+        self.closed = False
+
+    def close(self):
+        """End the running calls, whose programs would outlive this one, and refuse new ones."""
+        with self.lock:
+            self.closed = True
+            for process in self.running:
+                process.kill()
 
     def accounts(self):
         """List the calendar accounts GOA knows, with the allowed fields only."""
@@ -63,6 +74,16 @@ class Goa:
             raise GoaError("The provider refused access for now.")
         return token
 
+    def owner(self, goa_id):
+        """The provider and the identity that a GOA ID has now."""
+        names = ("ProviderType", "Identity")
+        answers = self._answers("get-property", self._path(goa_id), SERVICE + ".Account", *names)
+        try:
+            provider, identity = (self._typed(answer["data"], str) for answer in answers)
+            return provider, identity
+        except (KeyError, TypeError, ValueError):
+            raise GoaError("GNOME Online Accounts gave an unexpected answer.") from None
+
     def _check_sign_in(self, goa_id):
         path = self._path(goa_id)
         try:
@@ -86,17 +107,42 @@ class Goa:
         return f"{ROOT}/Accounts/{goa_id}"
 
     def _data(self, verb, *arguments):
-        command = [self.busctl, "--user", "--json=short", verb, SERVICE, *arguments]
         try:
-            result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
-                                    timeout=self.timeout, env=host_environment())
-        except FileNotFoundError:
-            raise GoaError("busctl is missing. It is part of systemd.") from None
-        except (OSError, subprocess.SubprocessError):
-            raise GoaError("GNOME Online Accounts did not answer.") from None
-        if result.returncode != 0:
-            raise GoaError("GNOME Online Accounts is not available.")
-        try:
-            return json.loads(result.stdout)["data"]
+            answer, = self._answers(verb, *arguments)
+            return answer["data"]
         except (ValueError, KeyError, TypeError):
             raise GoaError("GNOME Online Accounts gave an unexpected answer.") from None
+
+    def _answers(self, verb, *arguments):
+        """The JSON lines of a call: one, or one for each property."""
+        returncode, output = self._run([self.busctl, "--user", "--json=short", verb, SERVICE, *arguments])
+        if returncode != 0:
+            raise GoaError("GNOME Online Accounts is not available.")
+        try:
+            return [json.loads(line) for line in output.splitlines()]
+        except ValueError:
+            raise GoaError("GNOME Online Accounts gave an unexpected answer.") from None
+
+    def _run(self, command):
+        try:
+            with self.lock:
+                if self.closed:
+                    raise GoaError("The program is ending.")
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                           stderr=subprocess.DEVNULL, env=host_environment())
+                self.running.add(process)
+        except FileNotFoundError:
+            raise GoaError("busctl is missing. It is part of systemd.") from None
+        except OSError:
+            raise GoaError("GNOME Online Accounts did not answer.") from None
+        try:
+            with process:
+                try:
+                    output, _ = process.communicate(timeout=self.timeout)
+                    return process.returncode, output
+                except (OSError, subprocess.TimeoutExpired):
+                    process.kill()
+                    raise GoaError("GNOME Online Accounts did not answer.") from None
+        finally:
+            with self.lock:
+                self.running.discard(process)

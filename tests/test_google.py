@@ -59,6 +59,17 @@ class GoogleTest(unittest.TestCase):
         with self.assertRaises(ProviderError):
             self.client.events("home/1", *MARCH)
 
+    def test_an_answer_of_another_kind_is_refused(self):
+        self.add()
+        for reply in ({}, {"items": []}, {"kind": "calendar#event", "items": []}):
+            for read in (self.client.calendars, lambda: self.client.events("home/1", *MARCH)):
+                with self.subTest(reply=reply), self.assertRaises(ProviderError):
+                    self.fake.fault(reply=reply)
+                    read()
+        # Google may leave out an empty list.
+        self.fake.fault(reply={"kind": "calendar#events"})
+        self.assertEqual(self.client.events("home/1", *MARCH), [])
+
     def test_all_day_dates(self):
         event = self.only(start="2026-03-10", end="2026-03-12")
         self.assertEqual((event["all_day"], event["starts"], event["ends"], event["zone"]), (True, "2026-03-10", "2026-03-12", None))

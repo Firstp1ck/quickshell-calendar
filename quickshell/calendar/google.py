@@ -22,14 +22,14 @@ class Google:
         with expected_answer():
             return [{"provider_calendar_id": entry["id"], "name": entry.get("summaryOverride") or entry.get("summary") or "",
                      "writable": entry.get("accessRole") in WRITER_ROLES, "main": bool(entry.get("primary"))}
-                    for entry in self._pages("/users/me/calendarList", {"maxResults": 250})]
+                    for entry in self._pages("calendar#calendarList", "/users/me/calendarList", {"maxResults": 250})]
 
     def events(self, calendar_id, first, end):
         """Every event that touches the instants from `first` to `end`, with repeats as single dates."""
         query = {"singleEvents": "true", "timeMin": first, "timeMax": end, "maxResults": 2500}
         replies = []
         with expected_answer():
-            items = self._pages(_path(calendar_id), query, replies)
+            items = self._pages("calendar#events", _path(calendar_id), query, replies)
             defaults = replies[0].get("defaultReminders") or []
             return [_event(item, defaults) for item in items if item.get("status") != "cancelled"]
 
@@ -41,13 +41,16 @@ class Google:
 
     series = event
 
-    def _pages(self, path, query, replies=None):
+    def _pages(self, kind, path, query, replies=None):
         """The items of every page. `replies` also gets the whole answers."""
         def read(token):
             reply = self.transport.get(path, {**query, **({"pageToken": token} if token else {})})
+            if reply.get("kind") != kind:
+                raise ValueError("another kind of answer")
             if replies is not None:
                 replies.append(reply)
-            return reply
+            # Google leaves out an empty list.
+            return {"items": [], **reply}
         return read_pages(read, "items", "nextPageToken")
 
 

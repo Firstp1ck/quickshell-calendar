@@ -18,7 +18,7 @@ from helper import event_reply
 from locks import SendLock
 import model
 from store import Store
-from sync import Access, Sync, background_months
+from sync import Access, Replaced, Sync, background_months
 from test_fake_provider import google, graph
 
 ZONE = "Europe/Zurich"
@@ -149,6 +149,22 @@ class PassTest(SyncCase):
             self.sync.run()
         self.assertEqual((self.titles(), self.account()["problem"]), (["Lunch"], "provider_error"))
 
+    def test_unexpected_answers_change_nothing(self):
+        for day in (10, 11):
+            self.fake.add_event("ms_graph", "office", graph("Review", f"2026-03-{day}T09:00:00", f"2026-03-{day}T10:00:00"))
+        self.sync.run()
+        self.fake.page_size = 1
+        for path in ("/me/calendars", "/calendarView"):
+            for faults in ([{"reply": {}}], [{}, {"reply": {}}], [{"reply": {"value": None}}], [{"cut": 0}], [{}, {"cut": 0}]):
+                with self.subTest(path=path, faults=faults):
+                    if path == "/me/calendars":
+                        self.fake.add_calendar("ms_graph", "second", "Second")
+                    for fault in faults:
+                        self.fake.fault(path=path, **fault)
+                    self.sync.run()
+                    self.assertEqual(self.fake.faults, [])
+                    self.assertEqual((self.titles(), self.account(WORK)["problem"]), (["Review", "Review"], "provider_error"))
+
     def test_page_limit_is_reported(self):
         for day in range(10, 13):
             self.fake.add_event("google", "home", google(start=f"2026-03-{day}", end=f"2026-03-{day + 1}"))
@@ -175,6 +191,56 @@ class AccessTest(SyncCase):
         self.assertEqual((self.titles(), self.complete), (["Lunch"], True))
         self.assertEqual(self.refused(token_after_ensure="marker-token-2"), (None, False))
 
+    def test_a_refused_new_token_needs_a_sign_in(self):
+        self.fake.add_event("google", "home", google("Lunch"))
+        self.sync.run()
+        self.fake.requests.clear()
+        calendars = self.fake.providers["google"].handle
+
+        def expire(*request):
+            answer = calendars(*request)
+            self.fake.tokens = set()
+            return answer
+        self.fake.providers["google"].handle = expire
+        with patch("sync.AT_ONCE", 1):
+            self.assertEqual(self.refused(token="marker-token-2", token_after_ensure="marker-token-3"), ("sign_in_needed", True))
+        # The list of calendars, and one calendar with its one replay. The other calendar is not tried.
+        self.assertEqual([each["status"] for each in self.fake.requests], [200, 401, 401])
+        self.assertEqual((self.titles(), self.calls("EnsureCredentials")), (["Lunch"], 1))
+
+    def test_nothing_is_read_with_the_token_of_another_identity(self):
+        self.fake.add_event("google", "home", google("Lunch"))
+        self.sync.run()
+        before = self.account()
+        for month, other in (("2025-03", {"identity": "tim@example.com"}), ("2025-04", {"provider": "ms_graph"})):
+            with self.subTest(**other):
+                self.fake.requests.clear()
+                self.goa(account("account_1", **other))
+                self.load((HOME, month))
+                self.assertEqual(self.fake.requests, [])
+                self.assertEqual((self.account(), self.titles()), (before, ["Lunch"]))
+                # The window would otherwise ask again after each try.
+                self.assertEqual(self.sync.claim([(HOME, month)]), ([], False))
+
+    def test_the_identity_is_checked_again_for_a_new_token(self):
+        self.goa(account("account_1", identity="tim@example.com", token_after_ensure="marker-token-2"))
+        access = Access(self.sync.goa, {"id": ANNA, "goa_id": "account_1"})
+        access.current = "marker-token-1"
+        with self.assertRaises(Replaced):
+            access.renew("marker-token-1")
+        with self.assertRaises(Replaced):
+            access.token()
+
+    def test_stopping_reports_no_problem(self):
+        self.sync.run()
+        before = self.account()
+        self.goa(account("account_1"), delay=20)
+        timer = threading.Timer(0.5, lambda: (self.sync.stop.set(), self.sync.goa.close()))
+        timer.start()
+        self.addCleanup(timer.join, 5)
+        self.load((HOME, "2025-03"))
+        self.assertEqual(self.account(), before)
+
     def test_a_token_that_expires_between_requests_is_renewed_once(self):
         self.goa(account("account_1", token_after_ensure="marker-token-2"))
         calendars = self.fake.providers["google"].handle
@@ -190,7 +256,7 @@ class AccessTest(SyncCase):
 
     def test_requests_that_share_a_refused_token_renew_it_once(self):
         self.goa(account("account_1", token_after_ensure="marker-token-2"))
-        access = Access(self.sync.goa, "account_1")
+        access = Access(self.sync.goa, {"id": ANNA, "goa_id": "account_1"})
         refused = access.token()
         access.renew(refused)
         access.renew(refused)
@@ -323,6 +389,9 @@ class MonthTest(SyncCase):
         self.assertEqual(self.account()["problem"], "offline")
         self.sync.addresses["google"] = address
         self.assertTrue(self.sync.load(self.sync.claim([(HOME, "2025-04")])[0]))
+        # A refusal is an answer too.
+        self.fake.fault(status=403, path="/events")
+        self.assertTrue(self.sync.load(self.sync.claim([(HOME, "2025-05")])[0]))
 
     def test_a_new_series_without_an_answer_is_shown_once(self):
         create = "a" * 32

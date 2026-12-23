@@ -99,10 +99,26 @@ class MicrosoftTest(unittest.TestCase):
         whole = self.client.series("home/1", series)
         self.assertEqual((whole["starts"], whole["zone"], whole["series_id"], whole["create_id"]),
                          ("2026-03-04T14:00:00Z", "Eastern Standard Time", None, "made-here"))
-        self.assertIn('outlook.timezone="Eastern Standard Time"', self.fake.requests[-1]["headers"]["Prefer"])
         self.assertEqual(self.client.create_id("home/1", series), "made-here")
         moved = model.shift_series(whole["starts"], whole["ends"], whole["zone"], 30, 30)
         self.assertEqual(moved, ("2026-03-04T14:30:00Z", "2026-03-04T15:00:00Z"))
+
+    def test_a_series_in_the_hour_that_repeats_in_autumn_keeps_its_instants(self):
+        # 01:30 and the end at 02:00 come after the clocks went back, so both are standard time.
+        series = self.add("Call", "2026-11-01T06:30:00", "2026-11-01T07:00:00", zone="UTC", recurrence=WEEKLY,
+                          originalStartTimeZone="Eastern Standard Time")
+        whole = self.client.series("home/1", series)
+        self.assertEqual((whole["starts"], whole["ends"], whole["zone"]),
+                         ("2026-11-01T06:30:00Z", "2026-11-01T07:00:00Z", "Eastern Standard Time"))
+
+    def test_a_cancelled_event_counts_as_deleted(self):
+        self.add("Kept")
+        event_id = self.add("Cancelled", isCancelled=True)
+        self.assertEqual([each["title"] for each in self.client.events("home/1", *MARCH)], ["Kept"])
+        self.assertIsNone(self.client.event("home/1", event_id))
+        self.assertIsNone(self.client.series("home/1", event_id))
+        for request in self.fake.requests:
+            self.assertIn("isCancelled", request["query"]["$select"].split(","))
 
     def test_a_custom_zone_is_read_in_utc(self):
         series = self.add(start="2026-03-04T12:00:00", end="2026-03-04T13:00:00", recurrence=WEEKLY,

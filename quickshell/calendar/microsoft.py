@@ -7,8 +7,10 @@ from transport import expected_answer, read_pages
 ADDRESS = "https://graph.microsoft.com/v1.0"
 FIELDS = ("id", "subject", "body", "location", "start", "end", "isAllDay", "originalStartTimeZone", "seriesMasterId",
           "isOrganizer", "organizer", "attendees", "isOnlineMeeting", "webLink", "transactionId",
-          "isReminderOn", "reminderMinutesBeforeStart")
+          "isReminderOn", "reminderMinutesBeforeStart", "isCancelled")
 UTC_ZONE = "tzone://Microsoft/Utc"
+# Times come in UTC, because a wall time in the hour that repeats in autumn would name two instants.
+HEADERS = {"Prefer": 'outlook.timezone="UTC", outlook.body-content-type="text"'}
 
 
 class Microsoft:
@@ -25,22 +27,20 @@ class Microsoft:
         """Every event that touches the instants from `first` to `end`, with repeats as single dates."""
         query = {"startDateTime": first, "endDateTime": end, "$top": 500, "$select": ",".join(FIELDS)}
         with expected_answer():
-            return [_event(item) for item in self._pages(f"{_path(calendar_id)}/calendarView", query, _prefer("UTC"))]
+            return [_event(item) for item in self._pages(f"{_path(calendar_id)}/calendarView", query, HEADERS)
+                    if not item.get("isCancelled")]
 
-    def event(self, calendar_id, event_id, zone="UTC"):
-        """One event, or one date of a series. A deleted one is a ProviderError with status 404."""
-        with expected_answer():
-            return _event(self.transport.get(_event_path(calendar_id, event_id), {"$select": ",".join(FIELDS)}, _prefer(zone)))
+    def event(self, calendar_id, event_id):
+        """One event, one date of a series, or a series itself. None means it was cancelled.
 
-    def series(self, calendar_id, series_id):
-        """A series itself, read in its own zone, so that its wall time is exact even if zone rules differ.
-
-        A series in a custom zone comes in UTC; model.is_zone() is false for its zone.
+        A deleted one is a ProviderError with status 404. The zone of a series can be a custom one,
+        for which model.is_zone() is false.
         """
-        found = self.event(calendar_id, series_id)
-        if found["all_day"] or not model.is_zone(found["zone"]):
-            return found
-        return self.event(calendar_id, series_id, found["zone"])
+        with expected_answer():
+            item = self.transport.get(_event_path(calendar_id, event_id), {"$select": ",".join(FIELDS)}, HEADERS)
+            return None if item.get("isCancelled") else _event(item)
+
+    series = event
 
     def create_id(self, calendar_id, series_id):
         """The transactionId of a series, for dates that came without it."""
@@ -58,10 +58,6 @@ def _path(calendar_id):
 
 def _event_path(calendar_id, event_id):
     return f"{_path(calendar_id)}/events/{quote(event_id, safe='')}"
-
-
-def _prefer(zone):
-    return {"Prefer": f'outlook.timezone="{zone}", outlook.body-content-type="text"'}
 
 
 def _event(item):

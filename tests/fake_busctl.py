@@ -64,6 +64,10 @@ def main():
             fail("Call failed: No such object path")
         if (verb, method) == ("get-property", "AttentionNeeded"):
             reply = {"type": "b", "data": found["attention"]}
+        elif (verb, arguments[6:]) == ("get-property", ["ProviderType", "Identity"]):
+            # The real program writes one line for each property.
+            print(json.dumps({"type": "s", "data": found["provider"]}))
+            reply = {"type": "s", "data": found["identity"]}
         elif (verb, method) == ("call", "GetAccessToken"):
             if found["token_error"]:
                 fail(f"Call failed: token refused {CLIENT_SECRET}")

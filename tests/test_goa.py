@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 import traceback
 import unittest
 from unittest.mock import patch
@@ -71,6 +73,25 @@ class GoaTest(unittest.TestCase):
         write_state(self.state, [account("account_1", attention_after_ensure=True)])
         with self.assertRaises(SignInNeeded):
             self.goa.token_after_refusal("account_1", "marker-token-1")
+
+    def test_owner(self):
+        write_state(self.state, [account("account_1", "ms_graph", "b@example.com")])
+        self.assertEqual(self.goa.owner("account_1"), ("ms_graph", "b@example.com"))
+        self.assertEqual(self.methods(), ["ProviderType"])
+        write_state(self.state, [])
+        with self.assertRaises(GoaError):
+            self.goa.owner("account_1")
+
+    def test_closing_ends_a_running_call_and_allows_no_other(self):
+        write_state(self.state, [account("account_1")], delay=20)
+        timer = threading.Timer(0.5, self.goa.close)
+        timer.start()
+        self.addCleanup(timer.join, 5)
+        began = time.monotonic()
+        for _ in range(2):
+            with self.assertRaises(GoaError):
+                self.goa.token("account_1")
+        self.assertLess(time.monotonic() - began, 5)
 
     def test_secrets_stay_out_of_errors_and_arguments(self):
         write_state(self.state, [account("account_1", token_error=True, ensure_error=True)])

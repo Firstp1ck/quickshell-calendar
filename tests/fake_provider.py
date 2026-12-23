@@ -507,16 +507,17 @@ class FakeProvider:
                 return None
         return None if data.get("status") == "cancelled" else data
 
-    def fault(self, status=None, method=None, path="", delay=0, drop=False, headers=None, reason=None, times=1):
+    def fault(self, status=None, method=None, path="", delay=0, drop=False, cut=None, reply=None, headers=None, reason=None, times=1):
         """Disturb the next matching requests.
 
         `status` answers without applying the request, `delay` waits before handling it, and `drop` applies it
-        and then closes the connection without an answer. Without any of them the fault only uses up one request,
-        so that a later one can be disturbed.
+        and then closes the connection without an answer. `cut` sends half of the answer, waits that many seconds
+        and then closes the connection. `reply` takes the place of a successful answer. Without any of them the
+        fault only uses up one request, so that a later one can be disturbed.
         """
         with self.lock:
-            self.faults += [{"status": status, "method": method, "path": path, "delay": delay, "drop": drop,
-                             "headers": headers or {}, "reason": reason} for _ in range(times)]
+            self.faults += [{"status": status, "method": method, "path": path, "delay": delay, "drop": drop, "cut": cut,
+                             "reply": reply, "headers": headers or {}, "reason": reason} for _ in range(times)]
 
     def _take_fault(self, method, path):
         for fault in self.faults:
@@ -526,7 +527,7 @@ class FakeProvider:
         return None
 
     def respond(self, method, target, headers, body):
-        """Return (status, headers, JSON or None), or None to drop the answer."""
+        """Return (status, headers, JSON or None, when to cut the answer), or None to drop it."""
         url = urlsplit(target)
         with self.lock:
             record = {"method": method, "path": unquote(url.path), "query": dict_of(url.query), "headers": dict(headers),
@@ -549,13 +550,14 @@ class FakeProvider:
                 provider = self.providers["google" if google else "ms_graph"]
                 status, reply = provider.handle(method, parts, record["query"], body, headers)
                 sent = {}
+                reply = reply if fault.get("reply") is None else fault["reply"]
             except Failure as failure:
                 status, sent = failure.status, failure.headers
                 reply = _error(google, status, failure.reason)
             except (KeyError, ValueError, TypeError):
                 status, sent, reply = 400, {}, _error(google, 400, None)
             record["status"] = status
-        return None if fault.get("drop") else (status, sent, reply)
+        return None if fault.get("drop") else (status, sent, reply, fault.get("cut"))
 
 
 def dict_of(query):
@@ -584,14 +586,17 @@ def _handler(fake):
             if answer is None:
                 self.close_connection = True
                 return
-            status, headers, reply = answer
+            status, headers, reply, cut = answer
             content = b"" if reply is None else json.dumps(reply).encode()
             try:
                 self.send_response(status)
                 for name, value in {"Content-Type": "application/json", **headers, "Content-Length": len(content)}.items():
                     self.send_header(name, str(value))
                 self.end_headers()
-                self.wfile.write(content)
+                self.wfile.write(content if cut is None else content[:len(content) // 2])
+                if cut is not None:
+                    time.sleep(cut)
+                    self.close_connection = True
             except (BrokenPipeError, ConnectionResetError):
                 # The client gave up during a delay.
                 pass

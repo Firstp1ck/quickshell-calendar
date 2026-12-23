@@ -33,7 +33,7 @@ EVENT_DEFAULTS = {
     "view_only": None, "notes_view_only": None, "guests": 0, "organizer": None, "link": None,
     # The ID a new event was created with: Google's own event or series ID, Microsoft's transactionId.
     "create_id": None,
-    # Minutes before the start; a reminder after the start is negative. None means the provider's answer did not say.
+    # Minutes before the start; a negative number means that many minutes after the start. None means the provider's answer did not say.
     "reminders": [],
 }
 EVENT_FIELDS = ("provider_event_id", "version", "all_day", "starts", "ends", *EVENT_DEFAULTS)

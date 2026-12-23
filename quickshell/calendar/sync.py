@@ -23,8 +23,8 @@ FAILED_SECONDS = 120
 # An account shows its worst problem. The first two stop every calendar of the account.
 PROBLEM_ORDER = ("sign_in_needed", "offline", "no_certificates", "no_access", "provider_error", "incomplete")
 WHOLE_ACCOUNT = PROBLEM_ORDER[:2]
-# The account was switched off or the program is ending, so there is nothing to report.
-DROPPED = "dropped"
+# Nothing to report: the account was switched off, the program is ending, or the account's GOA ID has another owner.
+DROPPED, REPLACED = "dropped", "replaced"
 
 
 def today():
@@ -36,19 +36,23 @@ def background_months(day):
     return [f"{month // 12:04}-{month % 12 + 1:02}" for month in range(current - MONTHS_BACK, current + MONTHS_AHEAD + 1)]
 
 
+class Replaced(RuntimeError):
+    """GOA now has another account under the ID of this one. The next pass stores that as a new account."""
+
+
 class Access:
     """One token for one account and pass, kept in memory only. After a failure GOA is not asked again."""
 
-    def __init__(self, goa, goa_id):
+    def __init__(self, goa, account):
         self.goa = goa
-        self.goa_id = goa_id
+        self.account = account
         self.lock = threading.Lock()
         self.current = self.problem = None
 
     def token(self):
         with self.lock:
             if self.current is None:
-                self._ask(self.goa.token, self.goa_id)
+                self._ask(self.goa.token)
             return self.current
 
     def renew(self, refused):
@@ -56,19 +60,31 @@ class Access:
         with self.lock:
             if self.current == refused:
                 self.current = None
-                self._ask(self.goa.token_after_refusal, self.goa_id, refused)
+                self._ask(self.goa.token_after_refusal, refused)
 
-    def _ask(self, call, *arguments):
+    def refused_again(self, refused):
+        """The provider refused a new token too, so no request of this pass can succeed."""
+        with self.lock:
+            if self.current == refused:
+                self.current = None
+                self.problem = ProviderError, "sign_in_needed", 401
+
+    def _ask(self, call, *refused):
         if self.problem is None:
+            goa_id = self.account["goa_id"]
             try:
-                self.current = call(*arguments)
-                return
+                token = call(goa_id, *refused)
+                if model.key(goa_id, *self.goa.owner(goa_id)) == self.account["id"]:
+                    self.current = token
+                    return
+                self.problem = (Replaced,)
             except SignInNeeded:
-                self.problem = "sign_in_needed", None
+                self.problem = ProviderError, "sign_in_needed"
             except GoaError:
                 # Only a refusal by the provider proves that there is a connection.
-                self.problem = ("provider_error", 401) if len(arguments) > 1 else ("offline", None)
-        raise ProviderError(*self.problem)
+                self.problem = (ProviderError, "provider_error", 401) if refused else (ProviderError, "offline")
+        kind, *details = self.problem
+        raise kind(*details)
 
 
 class Sync:
@@ -131,7 +147,7 @@ class Sync:
                 problem = next((each for each in WHOLE_ACCOUNT if each in results), None)
                 if problem:
                     self._record(account["id"], problem)
-                elif account["problem"] == "offline" and None in results:
+                elif account["problem"] == "offline" and {None, "no_access"} & set(results):
                     answered.append(account["id"])
             _each([accounts[account_id] for account_id in jobs], work, len(jobs))
             return bool(answered)
@@ -143,7 +159,7 @@ class Sync:
     def _provider(self, account):
         with self.lock:
             slots = self.slots[account["id"]]
-        access = Access(self.goa, account["goa_id"])
+        access = Access(self.goa, account)
         return PROVIDERS[account["provider"]](Transport(self.addresses[account["provider"]], access, slots, self.stop))
 
     def _account(self, account):
@@ -155,8 +171,8 @@ class Sync:
             with Store(self.folder) as store:
                 calendars = [each for each in store.calendars() if each["account_id"] == account["id"]]
             results = self._calendars(provider, [(calendar, background_months(today())) for calendar in calendars])
-            problem = DROPPED if DROPPED in results else next((each for each in PROBLEM_ORDER if each in results), None)
-        if problem != DROPPED:
+            problem = next((each for each in (DROPPED, REPLACED, *PROBLEM_ORDER) if each in results), None)
+        if problem not in (DROPPED, REPLACED):
             self._record(account["id"], problem)
 
     def _record(self, account_id, problem):
@@ -177,7 +193,7 @@ class Sync:
             pairs = [(calendar["id"], month) for month in months]
             with self.lock:
                 self.reading.difference_update(pairs)
-                if result in PROBLEM_ORDER:
+                if result not in (None, DROPPED):
                     self.failed.update(dict.fromkeys(pairs, time.monotonic()))
             self.ended()
         _each(jobs, work, AT_ONCE)
@@ -227,14 +243,15 @@ class Sync:
                     pass
         raise ProviderError("incomplete")
 
-    @staticmethod
-    def _attempt(what, internal_id, work):
-        """Do one part of a pass and return its problem code, DROPPED or None, so that the others go on."""
+    def _attempt(self, what, internal_id, work):
+        """Do one part of a pass and return its problem code, DROPPED, REPLACED or None, so that the others go on."""
         try:
             work()
             return None
         except (Outdated, Stopped):
             return DROPPED
+        except Replaced:
+            return REPLACED
         except ProviderError as exc:
             code, status = exc.code, exc.status
         except CertificateError:
@@ -242,6 +259,9 @@ class Sync:
         except Exception as exc:
             # The text may hold event data, so only the type is logged.
             code, status = "provider_error", type(exc).__name__
+        if self.stop.is_set():
+            # The end itself makes GOA calls fail.
+            return DROPPED
         print(f"reading {what} of {internal_id} failed: {code} {status or ''}".rstrip(), file=sys.stderr)
         return code
 

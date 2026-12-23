@@ -1,6 +1,7 @@
 from email.utils import formatdate
 import os
 from pathlib import Path
+import socket
 import sys
 import threading
 import time
@@ -25,6 +26,9 @@ class Access:
     def renew(self, refused):
         if self.tokens[0] == refused:
             self.tokens.pop(0)
+
+    def refused_again(self, refused):
+        self.tokens.remove(refused)
 
 
 class TransportTest(unittest.TestCase):
@@ -88,8 +92,43 @@ class TransportTest(unittest.TestCase):
         self.assertEqual([each["status"] for each in self.fake.requests], [401, 200])
         self.fake.tokens = set()
         self.access.tokens = ["marker-token-1", "marker-token-2", "marker-token-3"]
-        self.assertEqual(self.refused(), ("provider_error", 401))
-        self.assertEqual(len(self.fake.requests), 4)
+        self.assertEqual(self.refused(), ("sign_in_needed", 401))
+        self.assertEqual((len(self.fake.requests), self.access.tokens), (4, ["marker-token-3"]))
+
+    def test_one_time_limit_for_the_whole_answer(self):
+        with patch("transport.TIMEOUT_SECONDS", 1):
+            for fault in ({"delay": 0.8, "cut": 3}, {"delay": 0.8, "cut": 3, "status": 400}, {"delay": 3}):
+                with self.subTest(**fault):
+                    self.fake.fault(**fault)
+                    began = time.monotonic()
+                    self.assertEqual(self.refused(), ("provider_error", None))
+                    self.assertLess(time.monotonic() - began, 1.5)
+
+    def test_a_connection_that_is_not_made_in_time_sends_nothing(self):
+        connect = socket.create_connection
+
+        def slow(*arguments, **more):
+            time.sleep(1.5)
+            return connect(*arguments, **more)
+        with patch("transport.TIMEOUT_SECONDS", 0.3), patch("socket.create_connection", slow):
+            began = time.monotonic()
+            self.assertEqual(self.refused(), ("offline", None))
+            self.assertLess(time.monotonic() - began, 1.2)
+            time.sleep(1.7)
+        self.assertEqual(self.fake.requests, [])
+
+    def test_a_proxy_from_the_environment_is_used(self):
+        with patch.dict(os.environ, http_proxy=self.fake.address, no_proxy=""):
+            transport = Transport(self.fake.google.replace("127.0.0.1", "calendar.invalid"), self.access)
+            self.fake.fault(status=404)
+            with self.assertRaises(ProviderError) as caught:
+                transport.get("/calendars/home")
+        self.assertEqual((caught.exception.status, len(self.fake.requests)), (404, 1))
+
+    def test_a_short_answer_is_an_error(self):
+        # A complete answer that is not JSON would be reported with its status 200.
+        self.fake.fault(cut=0)
+        self.assertEqual(self.refused(), ("provider_error", None))
 
     def test_slow_dropped_and_missing_answers(self):
         with patch("transport.TIMEOUT_SECONDS", 0.2):
@@ -160,6 +199,12 @@ class TransportTest(unittest.TestCase):
         with self.assertRaises(ProviderError) as caught:
             read_pages(lambda _position: {"items": [1], "next": next(pages)}, "items", "next")
         self.assertEqual((caught.exception.code, next(pages)), ("incomplete", MAX_PAGES + 1))
+
+    def test_every_page_needs_its_list(self):
+        for pages in ([{}], [{"items": None}], [{"items": {}}], [{"items": [1], "next": 1}, {}]):
+            with self.subTest(pages=pages), self.assertRaises(ProviderError) as caught:
+                read_pages(lambda _position, left=iter(pages): next(left), "items", "next")
+            self.assertEqual((caught.exception.code, caught.exception.status), ("provider_error", 200))
 
 
 if __name__ == "__main__":
