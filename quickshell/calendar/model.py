@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 from zoneinfo import ZoneInfo
+from windows_zones import WINDOWS_ZONES
 
 TEXTS = ("title", "location", "notes")
 TIMES = ("all_day", "starts", "ends", "zone")
@@ -90,11 +91,16 @@ def now():
     return utc_text(datetime.now(timezone.utc))
 
 
+def zone_info(name):
+    """The rules of a zone. Outlook also stores Windows names, which are kept as they are to be sent back."""
+    return ZoneInfo(WINDOWS_ZONES.get(name, name))
+
+
 def is_zone(name):
     try:
-        ZoneInfo(name)
+        zone_info(name)
         return True
-    except (OSError, ValueError, TypeError):
+    except (KeyError, OSError, ValueError, TypeError):
         return False
 
 
@@ -119,15 +125,15 @@ def local_zone():
 
 def local_minute(text, zone):
     """A UTC instant as local wall time without an offset, for example 2026-03-02T09:00."""
-    return instant(text).astimezone(ZoneInfo(zone)).strftime("%Y-%m-%dT%H:%M")
+    return instant(text).astimezone(zone_info(zone)).strftime("%Y-%m-%dT%H:%M")
 
 
 def local_to_utc(day, clock, zone, field="start_time", fold=0):
     """Convert local wall time. A repeated time in autumn means the first one, or the second with fold=1."""
     wall = datetime.combine(day, clock).replace(fold=fold)
     try:
-        moment = wall.replace(tzinfo=ZoneInfo(zone)).astimezone(timezone.utc)
-        exists = moment.astimezone(ZoneInfo(zone)).replace(tzinfo=None) == wall
+        moment = wall.replace(tzinfo=zone_info(zone)).astimezone(timezone.utc)
+        exists = moment.astimezone(zone_info(zone)).replace(tzinfo=None) == wall
     except OverflowError:
         raise Invalid(field, "This date is out of range.") from None
     if not exists:
@@ -188,7 +194,7 @@ def overlaps(event, first, end, zone):
 
 def day_start(day, zone):
     """The first instant of a local day; some zones skip midnight when clocks change."""
-    wall = datetime.combine(date.fromisoformat(day), time(), ZoneInfo(zone))
+    wall = datetime.combine(date.fromisoformat(day), time(), zone_info(zone))
     return utc_text(wall)
 
 
@@ -325,7 +331,7 @@ def shift_series(starts, ends, zone, start_minutes, end_minutes):
         if not minutes:
             moved.append(utc_text(instant(moment)))
             continue
-        wall = instant(moment).astimezone(ZoneInfo(zone)).replace(tzinfo=None, fold=0)
+        wall = instant(moment).astimezone(zone_info(zone)).replace(tzinfo=None, fold=0)
         target = wall + timedelta(minutes=minutes)
         if field == "start_time" and target.date() != wall.date():
             raise Invalid(field, "A series cannot be moved across midnight.")
